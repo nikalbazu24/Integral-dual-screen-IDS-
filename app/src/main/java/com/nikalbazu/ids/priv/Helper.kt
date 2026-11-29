@@ -125,13 +125,8 @@ object Helper {
     fun lastKey(): Pair<String, String>? = runCatching {
         val f = File(dir, "key.evt")
         if (!f.exists()) return null
-        val m = f.lastModified()
-        if (m == lastKeyMtime && lastKeyCached != null) return lastKeyCached
         val parts = f.readText().trim().split(" ")
-        if (parts.size >= 2) {
-            lastKeyMtime = m
-            (parts[0] to parts[1]).also { lastKeyCached = it }
-        } else null
+        if (parts.size >= 2) parts[0] to parts[1] else null
     }.getOrNull()
 
     fun statusText(): String = when {
