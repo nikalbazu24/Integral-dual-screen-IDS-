@@ -298,7 +298,7 @@ fun ToggleCard(name: String, hint: String, on: Boolean, modifier: Modifier = Mod
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.985f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "tgScale")
-    val bg by animateColorAsState(if (on) t.sel else t.surf, tween(180), label = "tgBg")
+    val bg by animateColorAsState(if (on) t.sel else t.surfSolid, tween(180), label = "tgBg")
     val titleCol by animateColorAsState(if (on) t.selTx else t.tx, tween(180), label = "tgTitle")
     val hintCol by animateColorAsState(if (on) t.selTx.copy(alpha = 0.72f) else t.mu, tween(180), label = "tgHint")
     val borderCol = if (on) Color.Transparent else t.line
