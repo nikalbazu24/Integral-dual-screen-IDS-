@@ -13,17 +13,18 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
- * Actualizador automático: busca la última versión en GitHub Releases, la descarga y la instala
- * con el ayudante (sin preguntar) cuando el panel está cerrado.
+ * Actualizador automático con firma única oficial: busca la última versión en GitHub Releases,
+ * la descarga con progreso y la instala en segundo plano con el ayudante (sin preguntar).
  */
 object Updater {
-    /** Huella de la llave oficial del proyecto (signing/ids-release.p12). */
+    /** Huella única de la llave oficial del proyecto (signing/ids-release.p12). */
     const val OFFICIAL_SHA256 = "089B787295E36BBE38D93256F1D93680965A52D983483F3712A67FD720AFB9CC"
 
     val status = MutableStateFlow("Sin revisar todavía")
     val pending = MutableStateFlow<String?>(null)
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ids-update").apply { isDaemon = true } }
-    private var lastCheck = 0L
+    @Volatile private var lastCheck = 0L
+    @Volatile private var busy = false
 
     fun version(): String = BuildConfig.VERSION_NAME
 
@@ -45,45 +46,82 @@ object Updater {
         return false
     }
 
-    /** force = el usuario tocó "Buscar ahora". */
+    /** force = el usuario tocó "Buscar". */
     fun check(ctx: Context, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && (now - lastCheck < 6 * 3600_000L || !Store.settings.value.autoUpdate)) return
+        if (busy) return
+        if (!force && (now - lastCheck < 2 * 3600_000L || !Store.settings.value.autoUpdate)) return
         lastCheck = now
+        busy = true
         io.execute {
-            runCatching {
-                status.value = "Buscando versión nueva…"
-                val c = URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").openConnection() as HttpURLConnection
-                c.connectTimeout = 10_000; c.readTimeout = 15_000
-                c.setRequestProperty("Accept", "application/vnd.github+json")
-                val j = JSONObject(c.inputStream.bufferedReader().readText())
-                val tag = j.optString("tag_name")
-                val assets = j.optJSONArray("assets")
-                val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") }
-                if (!newer(tag, version()) || apk == null) { status.value = "Tienes la última versión (v${version()})"; return@runCatching }
-                status.value = "Descargando $tag…"
-                val out = File(Helper.folder, "update.apk")
-                val tmp = File(Helper.folder, "update.part")
-                (URL(apk.getString("browser_download_url")).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true; connectTimeout = 15_000; readTimeout = 60_000
-                }.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
-                tmp.renameTo(out)
-                pending.value = tag
-                status.value = "$tag lista: se instala sola al cerrar el panel"
-                Store.toast("Actualización $tag descargada")
-            }.onFailure { status.value = "No se pudo revisar: ${it.message ?: "sin conexión"}" }
+            try {
+                runCatching {
+                    status.value = "Buscando versión nueva…"
+                    val c = URL("https://api.github.com/repos/${BuildConfig.REPO}/releases/latest").openConnection() as HttpURLConnection
+                    c.connectTimeout = 10_000; c.readTimeout = 15_000
+                    c.setRequestProperty("Accept", "application/vnd.github+json")
+                    val j = JSONObject(c.inputStream.bufferedReader().readText())
+                    val tag = j.optString("tag_name")
+                    val assets = j.optJSONArray("assets")
+                    val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") }
+                    if (!newer(tag, version()) || apk == null) {
+                        status.value = "Tienes la última versión (v${version()})"
+                        return@runCatching
+                    }
+                    status.value = "Descargando $tag…"
+                    val out = File(Helper.folder, "update.apk")
+                    val tmp = File(Helper.folder, "update.part")
+                    val dl = (URL(apk.getString("browser_download_url")).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true; connectTimeout = 15_000; readTimeout = 60_000
+                    }
+                    val total = dl.contentLengthLong.coerceAtLeast(apk.optLong("size", 0L))
+                    var got = 0L
+                    var lastPct = -1
+                    dl.inputStream.use { inp ->
+                        tmp.outputStream().use { fos ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                fos.write(buf, 0, n)
+                                got += n
+                                if (total > 0) {
+                                    val pct = ((got * 100) / total).toInt().coerceIn(0, 100)
+                                    if (pct != lastPct && (pct % 10 == 0 || pct == 100)) {
+                                        lastPct = pct
+                                        status.value = "Descargando $tag · $pct %"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (tmp.length() < 1_000_000L) {
+                        tmp.delete()
+                        status.value = "Descarga incompleta, se reintentará"
+                        return@runCatching
+                    }
+                    if (out.exists()) out.delete()
+                    tmp.renameTo(out)
+                    pending.value = tag
+                    status.value = "$tag lista: se instala sola al cerrar el panel"
+                    Store.toast("Actualización $tag descargada")
+                }.onFailure { status.value = "No se pudo revisar: ${it.message ?: "sin conexión"}" }
+            } finally {
+                busy = false
+            }
         }
     }
 
-    /** Se llama cuando el panel está cerrado: instala si hay algo descargado. */
+    /** Instala si ya hay un APK descargado. */
     fun installIfReady() {
-        val tag = pending.value ?: return
-        if (!Helper.alive()) { status.value = "$tag descargada · falta la conexión con el sistema para instalarla"; return }
+        val out = File(Helper.folder, "update.apk")
+        val tag = pending.value ?: if (out.exists() && out.length() > 1_000_000L) "nueva versión" else return
+        if (!Helper.alive()) { status.value = "$tag descargada · falta conexión con el sistema"; return }
         pending.value = null
         status.value = "Instalando $tag…"
         Helper.send("selfupdate")
     }
 
-    /** Resultado de la última instalación (si falló por la firma, hay que reinstalar a mano una vez). */
+    /** Resultado de la última instalación. */
     fun lastInstallLog(): String = runCatching { File(Helper.folder, "update.log").readText().trim() }.getOrDefault("")
 }

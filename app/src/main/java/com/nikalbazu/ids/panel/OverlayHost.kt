@@ -22,6 +22,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.nikalbazu.ids.core.Store
+import com.nikalbazu.ids.priv.Helper
 import com.nikalbazu.ids.ui.PanelRoot
 
 /** Ventana del panel sobre la pantalla de abajo. Se muestra y oculta sin perder lo que había debajo. */
@@ -93,15 +94,17 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
         view?.visibility = View.VISIBLE
         setFlags(touchable = true, focusable = false)
         Store.panelVisible.value = true
+        Helper.send("panel on")
         return true
     }
 
     /** Se va con animación y, al terminar, la ventana deja pasar los toques a lo de abajo. */
     fun hide() {
         Store.panelVisible.value = false
+        Helper.send("panel off")
         setFlags(touchable = false, focusable = false)
         handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ if (!Store.panelVisible.value) view?.visibility = View.GONE }, 320)
+        handler.postDelayed({ if (!Store.panelVisible.value) view?.visibility = View.GONE }, 210)
     }
 
     fun toggle(): Boolean = if (Store.panelVisible.value) { hide(); true } else show()
@@ -126,5 +129,6 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
         registry.currentState = Lifecycle.State.DESTROYED
         store.clear()
         Store.panelVisible.value = false
+        Helper.send("panel off")
     }
 }

@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=19
+VERSION=20
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -291,38 +291,49 @@ soc_temp() {
   [ "$n" -gt 0 ] && echo $((sum / n)) || echo 0
 }
 
+# Caché estático de hardware (se lee una sola vez al iniciar para ahorrar CPU)
+HW0=$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null)
+HW3=$(cat /sys/devices/system/cpu/cpufreq/policy3/cpuinfo_max_freq 2>/dev/null)
+HW7=$(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null)
+BL_LIST=$(ls /sys/class/backlight 2>/dev/null | tr '\n' ',')
+LED_LIST=$(ls /sys/class/leds 2>/dev/null | tr '\n' ',')
+FAN_NODE=""
+for h in /sys/class/hwmon/hwmon*; do
+  [ -f "$h/fan1_input" ] && { FAN_NODE="$h/fan1_input"; break; }
+done
+
 telemetry() {
+  full=0
+  [ -f "$D/panel.on" ] && full=1
   {
     echo "v=$VERSION"
     echo "t=$(date +%s)"
-    echo "fps=$(read_fps)"
     echo "soc=$(soc_temp)"
-    for p in 0 3 7; do
-      c=/sys/devices/system/cpu/cpufreq/policy$p
-      echo "cur$p=$(cat $c/scaling_cur_freq 2>/dev/null)"
-      echo "max$p=$(cat $c/scaling_max_freq 2>/dev/null)"
-      echo "hw$p=$(cat $c/cpuinfo_max_freq 2>/dev/null)"
-    done
-    echo "gpu=$(cat /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null)"
-    echo "gpumax=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)"
-    echo "gpuload=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null | tr -d ' %')"
-    for h in /sys/class/hwmon/hwmon*; do
-      [ -f "$h/fan1_input" ] && echo "fan=$(cat $h/fan1_input 2>/dev/null)"
-    done
-    echo "bl=$(ls /sys/class/backlight 2>/dev/null | tr '\n' ',')"
-    for b in /sys/class/backlight/*; do
-      [ -d "$b" ] || continue
-      m=$(cat "$b/max_brightness" 2>/dev/null); v=$(cat "$b/brightness" 2>/dev/null)
-      num "$m" && num "$v" && [ "$m" -gt 0 ] && echo "blp_$(basename $b)=$(( v * 100 / m ))"
-    done
-    echo "leds=$(ls /sys/class/leds 2>/dev/null | tr '\n' ',')"
-    echo "stock=$(pidof $STOCK)"
-    CT=/data/data/com.aure.clustertune/files/datastore
-    for f in android_tuner_settings android_tuner; do
-      if [ -f "$CT/$f.preferences_pb" ] && [ "$CT/$f.preferences_pb" -nt "$D/ct_$f.pb" ]; then
-        cp "$CT/$f.preferences_pb" "$D/ct_$f.pb" && own "$D/ct_$f.pb"
-      fi
-    done
+    echo "hw0=$HW0"; echo "hw3=$HW3"; echo "hw7=$HW7"
+    echo "bl=$BL_LIST"; echo "leds=$LED_LIST"
+    if [ "$full" = 1 ]; then
+      echo "fps=$(read_fps)"
+      for p in 0 3 7; do
+        c=/sys/devices/system/cpu/cpufreq/policy$p
+        echo "cur$p=$(cat $c/scaling_cur_freq 2>/dev/null)"
+        echo "max$p=$(cat $c/scaling_max_freq 2>/dev/null)"
+      done
+      echo "gpu=$(cat /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null)"
+      echo "gpumax=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)"
+      echo "gpuload=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null | tr -d ' %')"
+      [ -n "$FAN_NODE" ] && echo "fan=$(cat "$FAN_NODE" 2>/dev/null)"
+      for b in /sys/class/backlight/*; do
+        [ -d "$b" ] || continue
+        m=$(cat "$b/max_brightness" 2>/dev/null); v=$(cat "$b/brightness" 2>/dev/null)
+        num "$m" && num "$v" && [ "$m" -gt 0 ] && echo "blp_$(basename $b)=$(( v * 100 / m ))"
+      done
+      CT=/data/data/com.aure.clustertune/files/datastore
+      for f in android_tuner_settings android_tuner; do
+        if [ -f "$CT/$f.preferences_pb" ] && [ "$CT/$f.preferences_pb" -nt "$D/ct_$f.pb" ]; then
+          cp "$CT/$f.preferences_pb" "$D/ct_$f.pb" && own "$D/ct_$f.pb"
+        fi
+      done
+    fi
   } > "$D/tele.tmp"
   mv "$D/tele.tmp" "$D/tele.txt"
   own "$D/tele.txt"
@@ -413,15 +424,21 @@ run() {
       done
       mv "$D/restore.tmp" "$D/restore.txt"; own "$D/restore.txt";;
     aynkey) case "$a" in ''|*[!A-Za-z0-9_]*) return;; esac; echo "$a" > "$D/aynkey";;
+    panel) case "$a" in on) touch "$D/panel.on"; telemetry;; off) rm -f "$D/panel.on";; esac;;
     hide) case "$a" in on) touch "$D/hide.on";; off) rm -f "$D/hide.on";; esac;;
     hidestock) hide_stock;;
     selfupdate)
       [ -f "$D/update.apk" ] || return
-      ( sz=$(stat -c %s "$D/update.apk")
-        pm install -r -S "$sz" < "$D/update.apk" > "$D/update.log" 2>&1
+      ( cp "$D/update.apk" /data/local/tmp/ids_upd.apk 2>/dev/null
+        chmod 644 /data/local/tmp/ids_upd.apk 2>/dev/null
+        if ! pm install -r -g /data/local/tmp/ids_upd.apk > "$D/update.log" 2>&1; then
+          sz=$(stat -c %s /data/local/tmp/ids_upd.apk 2>/dev/null || stat -c %s "$D/update.apk")
+          pm install -r -S "$sz" < "$D/update.apk" >> "$D/update.log" 2>&1
+        fi
         own "$D/update.log"
-        am start-foreground-service -n $PKG/.panel.PanelService >/dev/null 2>&1
-        rm -f "$D/update.apk" ) </dev/null >/dev/null 2>&1 &;;
+        rm -f /data/local/tmp/ids_upd.apk "$D/update.apk"
+        sleep 1
+        am start-foreground-service -n $PKG/.panel.PanelService >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &;;
     tempunblock)
       rm -f "$D/hide.on"
       for k in $(stock_list | sort -u); do
@@ -615,7 +632,11 @@ while true; do
     while read -r c1 c2 c3 c4 c5 c6; do run "$c1" "$c2" "$c3" "$c4" "$c5" "$c6"; done < "$f"
     rm -f "$f"
   done
-  [ $((n % 7)) -eq 0 ] && telemetry
+  if [ -f "$D/panel.on" ]; then
+    [ $((n % 7)) -eq 0 ] && telemetry
+  else
+    [ $((n % 26)) -eq 0 ] && telemetry
+  fi
   n=$((n+1))
   sleep 0.15
 done

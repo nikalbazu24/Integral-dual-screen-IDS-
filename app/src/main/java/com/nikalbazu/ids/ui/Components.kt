@@ -1,5 +1,12 @@
 package com.nikalbazu.ids.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +17,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -109,7 +120,7 @@ fun Modifier.tap(onClick: () -> Unit): Modifier = this.clickable(
     interactionSource = MutableInteractionSource(), indication = null, onClick = onClick,
 )
 
-/** Botón píldora legible y cómodo al tacto. */
+/** Botón píldora legible y cómodo al tacto con respuesta suave a 120 Hz. */
 @Composable
 fun Pill(
     label: String,
@@ -121,14 +132,24 @@ fun Pill(
 ) {
     val t = LocalTok.current
     val shape = if (height == Dp.Unspecified) RoundedCornerShape(18.dp) else RoundedCornerShape(height / 2)
-    val base = if (selected) {
-        (if (t.light) modifier.shadow(4.dp, shape, ambientColor = t.sel.copy(alpha = 0.28f), spotColor = t.sel.copy(alpha = 0.35f)) else modifier)
-            .background(t.sel, shape)
-    } else {
-        modifier.background(t.track, shape).border(1.dp, if (t.light) Color(0x1423222B) else Color.White.copy(alpha = 0.06f), shape)
-    }
-    Box((if (height == Dp.Unspecified) base else base.height(height)).clip(shape).tap(onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-        T(label, size, if (selected) FontWeight.Bold else FontWeight.SemiBold, if (selected) t.selTx else t.tx, maxLines = 1, align = TextAlign.Center)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.965f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "pillScale")
+    val bg by animateColorAsState(if (selected) t.sel else t.track, tween(150), label = "pillBg")
+    val fg by animateColorAsState(if (selected) t.selTx else t.tx, tween(150), label = "pillFg")
+    val borderCol = if (selected) Color.Transparent else if (t.light) Color(0x1423222B) else Color.White.copy(alpha = 0.06f)
+    val base = (if (selected && t.light) modifier.shadow(4.dp, shape, ambientColor = t.sel.copy(alpha = 0.28f), spotColor = t.sel.copy(alpha = 0.35f)) else modifier)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .background(bg, shape)
+        .border(1.dp, borderCol, shape)
+    Box(
+        (if (height == Dp.Unspecified) base else base.height(height))
+            .clip(shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        T(label, size, if (selected) FontWeight.Bold else FontWeight.SemiBold, fg, maxLines = 1, align = TextAlign.Center)
     }
 }
 
@@ -155,7 +176,7 @@ fun LabeledSeg(title: String, options: List<String>, selected: String?, labelWid
     }
 }
 
-/** Anillo de datos con punta redondeada. */
+/** Anillo de datos con punta redondeada y transición fluida. */
 @Composable
 fun Ring(
     value: String,
@@ -170,13 +191,15 @@ fun Ring(
 ) {
     val t = LocalTok.current
     val tr = track ?: t.gt
+    val animFrac by animateFloatAsState(fraction.coerceIn(0.02f, 1f), tween(320, easing = FastOutSlowInEasing), label = "ringFrac")
+    val animCol by animateColorAsState(color, tween(280), label = "ringCol")
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val sw = stroke.toPx()
             val d = this.size.minDimension - sw
             val tl = Offset((this.size.width - d) / 2, (this.size.height - d) / 2)
             drawArc(tr, 0f, 360f, false, tl, Size(d, d), style = Stroke(sw))
-            drawArc(color, -90f, 360f * fraction.coerceIn(0.02f, 1f), false, tl, Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
+            drawArc(animCol, -90f, 360f * animFrac, false, tl, Size(d, d), style = Stroke(sw, cap = StrokeCap.Round))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             if (value.isNotEmpty()) T(value, valueSize, FontWeight.ExtraBold, num = true, maxLines = 1)
@@ -188,13 +211,16 @@ fun Ring(
 @Composable
 fun Switch(on: Boolean) {
     val t = LocalTok.current
+    val trackCol by animateColorAsState(if (on) t.v[1] else if (t.light) Color(0xFFD8D2C8) else Color(0xFF2E313E), tween(180), label = "swTrack")
+    val thumbCol by animateColorAsState(if (on) Color.Black else if (t.light) Color.White else Color(0xFF9694A4), tween(180), label = "swThumb")
+    val thumbX by animateDpAsState(if (on) 22.dp else 0.dp, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow), label = "swX")
     Box(
         Modifier.width(52.dp).height(30.dp).clip(CircleShape)
-            .background(if (on) t.v[1] else if (t.light) Color(0xFFD8D2C8) else Color(0xFF2E313E))
+            .background(trackCol)
             .padding(3.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.size(24.dp).clip(CircleShape).background(if (on) Color.Black else if (t.light) Color.White else Color(0xFF9694A4)))
+        Box(Modifier.offset(x = thumbX).size(24.dp).clip(CircleShape).background(thumbCol))
     }
 }
 
@@ -264,21 +290,33 @@ fun VBar(text: String, fraction: Float, fill: Color, modifier: Modifier = Modifi
     }
 }
 
-/** Tarjeta de interruptor con excelente lectura y jerarquía. */
+/** Tarjeta de interruptor con excelente lectura, jerarquía y transición suave. */
 @Composable
 fun ToggleCard(name: String, hint: String, on: Boolean, modifier: Modifier = Modifier, height: Dp = 94.dp, onClick: () -> Unit) {
     val t = LocalTok.current
     val shape = RoundedCornerShape(22.dp)
-    val m = if (on) modifier.background(t.sel, shape)
-    else modifier.card(t, null, 22.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.985f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "tgScale")
+    val bg by animateColorAsState(if (on) t.sel else t.surf, tween(180), label = "tgBg")
+    val titleCol by animateColorAsState(if (on) t.selTx else t.tx, tween(180), label = "tgTitle")
+    val hintCol by animateColorAsState(if (on) t.selTx.copy(alpha = 0.72f) else t.mu, tween(180), label = "tgHint")
+    val borderCol = if (on) Color.Transparent else t.line
     Row(
-        m.heightIn(min = height).clip(shape).tap(onClick).padding(horizontal = 18.dp, vertical = 14.dp),
+        modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .background(bg, shape)
+            .border(1.dp, borderCol, shape)
+            .heightIn(min = height)
+            .clip(shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            T(name, 16.5.sp, FontWeight.Bold, if (on) t.selTx else t.tx, maxLines = 2)
-            if (hint.isNotEmpty()) T(hint, 13.5.sp, FontWeight.Medium, if (on) t.selTx.copy(alpha = 0.72f) else t.mu, maxLines = 3)
+            T(name, 16.5.sp, FontWeight.Bold, titleCol, maxLines = 2)
+            if (hint.isNotEmpty()) T(hint, 13.5.sp, FontWeight.Medium, hintCol, maxLines = 3)
         }
         Switch(on)
     }
@@ -311,10 +349,12 @@ fun Tabs(options: List<Pair<String, String>>, selected: String, onPick: (String)
         options.forEach { (id, label) ->
             val on = id == selected
             val shape = RoundedCornerShape(20.dp)
+            val bg by animateColorAsState(if (on) t.sel else Color.Transparent, tween(160), label = "tabBg")
+            val fg by animateColorAsState(if (on) t.selTx else t.mu, tween(160), label = "tabFg")
             Box(
-                Modifier.weight(1f).height(46.dp).clip(shape).background(if (on) t.sel else Color.Transparent, shape).tap { onPick(id) }.padding(horizontal = 6.dp),
+                Modifier.weight(1f).height(46.dp).clip(shape).background(bg, shape).tap { onPick(id) }.padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { T(label, 15.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) t.selTx else t.mu, maxLines = 1, align = TextAlign.Center) }
+            ) { T(label, 15.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, fg, maxLines = 1, align = TextAlign.Center) }
         }
     }
 }

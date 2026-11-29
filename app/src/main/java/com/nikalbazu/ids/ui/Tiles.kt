@@ -2,9 +2,12 @@ package com.nikalbazu.ids.ui
 
 import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -149,8 +152,8 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
     }
     LaunchedEffect(pos, size, isDragged) {
         if (!isDragged) {
-            launch { off.animateTo(pos, tween(220, easing = FastOutSlowInEasing)) }
-            launch { sz.animateTo(size, tween(220, easing = FastOutSlowInEasing)) }
+            launch { off.animateTo(pos, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)) }
+            launch { sz.animateTo(size, spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)) }
         }
     }
 
@@ -184,8 +187,6 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
         if (editing) detectDragGestures(onDragStart = { start(false) }, onDragEnd = { end() }, onDragCancel = { end() }) { c, d -> c.consume(); moveBy(d.x, d.y) }
     }
     val shape = RoundedCornerShape(22.dp)
-    val tele by Store.tele.collectAsState()
-    val tempAccent = if (tile.id == "temp") tempColor(tele.socC ?: 0f) else null
 
     Box(
         Modifier
@@ -201,10 +202,10 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
                 scaleX = k; scaleY = k
             }
             .card(t, null, 22.dp)
-            .then(if (tempAccent != null) Modifier.background(tempAccent.copy(alpha = 0.08f), shape).border(1.dp, tempAccent.copy(alpha = 0.36f), shape) else Modifier)
             .border(if (editing) 1.5.dp else 0.dp, if (editing) col.copy(alpha = if (isDragged) 1f else 0.55f) else Color.Transparent, shape)
             .clip(shape),
     ) {
+        if (tile.id == "temp") TempTintOverlay(shape)
         BoxWithConstraints(Modifier.fillMaxSize()) {
             TileContent(tile.id, maxWidth, maxHeight, editing, col, onPop)
         }
@@ -271,10 +272,68 @@ private data class Row2(val k: String, val v: String)
 private data class AccItem(val key: String, val label: String, val ico: String, val col: Int)
 
 @Composable
+private fun TempTintOverlay(shape: RoundedCornerShape) {
+    val tele by Store.tele.collectAsState()
+    val accent by animateColorAsState(tempColor(tele.socC ?: 0f), tween(450), label = "tempTint")
+    Box(Modifier.fillMaxSize().background(accent.copy(alpha = 0.08f), shape).border(1.dp, accent.copy(alpha = 0.36f), shape))
+}
+
+@Composable
+private fun TempHeaderRow(title: String, editing: Boolean) {
+    val t = LocalTok.current
+    val tele by Store.tele.collectAsState()
+    val c = tele.socC ?: 0f
+    val col by animateColorAsState(tempColor(c), tween(450), label = "tempDot")
+    Row(
+        Modifier.height(24.dp).padding(end = if (editing) 38.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(col))
+        T(title, 16.5.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+        if (!editing) {
+            Box(Modifier.clip(RoundedCornerShape(12.dp)).background(t.track).padding(horizontal = 9.dp, vertical = 2.dp)) {
+                T(tempState(c), 12.5.sp, FontWeight.Bold, col, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TempBody(W: Dp, H: Dp, onTap: () -> Unit) {
+    val s by Store.settings.collectAsState()
+    val tele by Store.tele.collectAsState()
+    val fanNow by Store.fanNow.collectAsState()
+    val c = tele.socC ?: 0f
+    val fanBase = if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan
+    val fanVal = tele.fanRpm?.let { "$fanBase · $it" } ?: fanBase
+    RingRows(deg(tele.socC), "chip", c / 90f, tempColor(c), listOf(
+        Row2("Batería", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—"),
+        Row2("Ventilador", fanVal),
+        Row2("Máxima hoy", if (tele.maxTodayC > 0) "${tele.maxTodayC.toInt()} °C" else "—"),
+    ), W, H, onTap)
+}
+
+@Composable
+private fun FanBody(col: Color, W: Dp, H: Dp, onTap: () -> Unit) {
+    val s by Store.settings.collectAsState()
+    val tele by Store.tele.collectAsState()
+    val fanNow by Store.fanNow.collectAsState()
+    RingRows(tele.fanRpm?.toString() ?: "—", "rpm", (tele.fanRpm ?: 0) / 6000f, col,
+        listOf(Row2("Modo", if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan), Row2("Chip", deg(tele.socC))), W, H, onTap)
+}
+
+@Composable
+private fun BateriaBody(W: Dp, H: Dp, onTap: () -> Unit) {
+    val t = LocalTok.current
+    val tele by Store.tele.collectAsState()
+    RingRows("${tele.batteryPct}%", if (tele.charging) "cargando" else "batería", tele.batteryPct / 100f, if (tele.batteryPct <= 20) t.v[0] else t.v[1],
+        listOf(Row2("Quedan", tele.minutesLeft?.let { "${it / 60}h ${it % 60}m" } ?: "—"), Row2("Temp.", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—")), W, H, onTap)
+}
+
+@Composable
 private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color, onPop: (String) -> Unit) {
     val t = LocalTok.current
     val s by Store.settings.collectAsState()
-    val tele by Store.tele.collectAsState()
     val info = G.INFO[id] ?: return
 
     // Modo compacto sin encabezado para sliders horizontales (Brillo / Volumen), FPS y Accesos en franja de 1 fila
@@ -311,33 +370,31 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
                 Icon(if (id == "brillo") Ico.SUN else Ico.VOL, col, 22.dp, 2.2f)
             }
         } else if (showHeader || editing) {
-            var title = info.name
-            var badge = ""
-            var badgeCol = t.mu
-            var headerTap: (() -> Unit)? = null
-            when (id) {
-                "temp" -> {
-                    val c = tele.socC ?: 0f
-                    badge = tempState(c)
-                    badgeCol = tempColor(c)
+            if (id == "temp") {
+                TempHeaderRow(info.name, editing)
+            } else {
+                var title = info.name
+                var badge = ""
+                var headerTap: (() -> Unit)? = null
+                when (id) {
+                    "ct" -> title = "ClusterTune · " + (if (Device.ctLinked(s)) com.nikalbazu.ids.core.ClusterTune.state.collectAsState().value.profile ?: "—" else s.ct)
+                    "brillo", "volumen" -> {
+                        badge = if (W0 >= 220.dp) "Por pantalla ›" else ""
+                        headerTap = { if (!editing) onPop(id) }
+                    }
+                    "juego" -> title = Store.foreground.collectAsState().value?.let { Device.label(it) } ?: "Ningún juego abierto"
+                    "reloj" -> title = if (editing) "Reloj" else ""
                 }
-                "ct" -> title = "ClusterTune · " + (if (Device.ctLinked(s)) com.nikalbazu.ids.core.ClusterTune.state.collectAsState().value.profile ?: "—" else s.ct)
-                "brillo", "volumen" -> {
-                    badge = if (W0 >= 220.dp) "Por pantalla ›" else ""
-                    headerTap = { if (!editing) onPop(id) }
-                }
-                "juego" -> title = Store.foreground.collectAsState().value?.let { Device.label(it) } ?: "Ningún juego abierto"
-                "reloj" -> title = if (editing) "Reloj" else ""
-            }
-            if (title.isNotEmpty()) Row(
-                Modifier.height(24.dp).padding(end = if (editing) 38.dp else 0.dp).then(if (headerTap != null) Modifier.tap(headerTap) else Modifier),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(if (id == "temp") tempColor(tele.socC ?: 0f) else col))
-                T(title, 16.5.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
-                if (badge.isNotEmpty() && !editing) {
-                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(t.track).padding(horizontal = 9.dp, vertical = 2.dp)) {
-                        T(badge, 12.5.sp, FontWeight.Bold, badgeCol, maxLines = 1)
+                if (title.isNotEmpty()) Row(
+                    Modifier.height(24.dp).padding(end = if (editing) 38.dp else 0.dp).then(if (headerTap != null) Modifier.tap(headerTap) else Modifier),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(col))
+                    T(title, 16.5.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (badge.isNotEmpty() && !editing) {
+                        Box(Modifier.clip(RoundedCornerShape(12.dp)).background(t.track).padding(horizontal = 9.dp, vertical = 2.dp)) {
+                            T(badge, 12.5.sp, FontWeight.Bold, t.mu, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -345,17 +402,7 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (id) {
-                "temp" -> {
-                    val c = tele.socC ?: 0f
-                    val fanNow by Store.fanNow.collectAsState()
-                    val fanBase = if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan
-                    val fanVal = tele.fanRpm?.let { "$fanBase · $it" } ?: fanBase
-                    RingRows(deg(tele.socC), "chip", c / 90f, tempColor(c), listOf(
-                        Row2("Batería", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—"),
-                        Row2("Ventilador", fanVal),
-                        Row2("Máxima hoy", if (tele.maxTodayC > 0) "${tele.maxTodayC.toInt()} °C" else "—"),
-                    ), W, H) { nav("perf", "fan") }
-                }
+                "temp" -> TempBody(W, H) { nav("perf", "fan") }
                 "consola" -> ConsolaBody(W, H)
                 "fps" -> FpsBody(W, H)
                 "ct" -> CtBody(W, H, editing)
@@ -373,13 +420,8 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
                 "accesos" -> AccessBody(W, H)
                 "luces" -> RingRows("${s.ledBright}%", "brillo", s.ledBright / 100f, Color(if (s.effect == "Apagadas") 0xFF55535C else s.ledL),
                     listOf(Row2("Efecto", s.effect), Row2("Color", if (s.ledSame) "Iguales" else "Distinto")), W, H) { nav("consola", "led") }
-                "fan" -> {
-                    val fanNow by Store.fanNow.collectAsState()
-                    RingRows(tele.fanRpm?.toString() ?: "—", "rpm", (tele.fanRpm ?: 0) / 6000f, col,
-                        listOf(Row2("Modo", if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan), Row2("Chip", deg(tele.socC))), W, H) { nav("perf", "fan") }
-                }
-                "bateria" -> RingRows("${tele.batteryPct}%", if (tele.charging) "cargando" else "batería", tele.batteryPct / 100f, if (tele.batteryPct <= 20) t.v[0] else t.v[1],
-                    listOf(Row2("Quedan", tele.minutesLeft?.let { "${it / 60}h ${it % 60}m" } ?: "—"), Row2("Temp.", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—")), W, H) { nav("perf", "bat") }
+                "fan" -> FanBody(col, W, H) { nav("perf", "fan") }
+                "bateria" -> BateriaBody(W, H) { nav("perf", "bat") }
                 "reloj" -> {
                     var now by remember { mutableStateOf(java.util.Date()) }
                     LaunchedEffect(Unit) { while (true) { now = java.util.Date(); kotlinx.coroutines.delay(10_000) } }
@@ -837,15 +879,18 @@ private fun AccessBody(W: Dp, H: Dp) {
                         val action = it.key == "Clean memory" || it.key == "Captura"
                         val on = !action && (states[it.key] ?: false)
                         val shape = RoundedCornerShape(16.dp)
+                        val bg by animateColorAsState(if (on) t.sel else t.track, tween(150), label = "accBg")
+                        val fg by animateColorAsState(if (on) t.selTx else t.tx, tween(150), label = "accFg")
+                        val icoCol by animateColorAsState(if (on) t.selTx else col, tween(150), label = "accIco")
                         Row(
-                            Modifier.weight(1f).fillMaxHeight().clip(shape).background(if (on) t.sel else t.track)
+                            Modifier.weight(1f).fillMaxHeight().clip(shape).background(bg)
                                 .border(1.dp, if (on) Color.Transparent else Color.White.copy(alpha = 0.06f), shape)
                                 .tap { Device.toggle(it.key) }.padding(horizontal = if (iconOnly) 4.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         ) {
-                            Icon(it.ico, if (on) t.selTx else col, icoSize, 2.2f)
-                            if (!iconOnly) T(it.label, lblSp, FontWeight.Bold, if (on) t.selTx else t.tx, maxLines = 1)
+                            Icon(it.ico, icoCol, icoSize, 2.2f)
+                            if (!iconOnly) T(it.label, lblSp, FontWeight.Bold, fg, maxLines = 1)
                         }
                     } else Spacer(Modifier.weight(1f))
                 }

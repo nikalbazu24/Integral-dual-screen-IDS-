@@ -139,6 +139,7 @@ class PanelService : Service() {
     private fun show() {
         if (!SysSettings.canDrawOverlays(this)) { Store.toast("Falta el permiso para mostrarse sobre otras apps"); return }
         runCatching { host?.show() }.onFailure { ErrorReporter.report("PanelService.show", it) }
+        scope.launch(Dispatchers.IO) { runCatching { refreshTelemetry() } }
     }
 
     private fun toggle() {
@@ -178,20 +179,21 @@ class PanelService : Service() {
                 delay(50)
             }
         }
-        // Datos en vivo
+        // Datos en vivo: 1 s con panel abierto, 3 s con panel cerrado para ahorrar CPU y batería mientras juegas
         scope.launch {
             while (isActive) {
+                val open = Store.panelVisible.value
                 runCatching { withContext(Dispatchers.IO) { refreshTelemetry() } }
                     .onFailure { ErrorReporter.report("telemetría", it) }
                 tickTimer()
                 Device.smartTick(Store.tele.value.socC)
                 if (ledTick % 600 == 5) com.nikalbazu.ids.core.Updater.check(this@PanelService)
-                if (!Store.panelVisible.value && ledTick % 5 == 0) com.nikalbazu.ids.core.Updater.installIfReady()
-                if (Store.panelVisible.value && ledTick % 2 == 0) Device.refreshStates()
+                if (!open && ledTick % 5 == 0) com.nikalbazu.ids.core.Updater.installIfReady()
+                if (open && ledTick % 2 == 0) Device.refreshStates()
                 ledTick++
                 val fx = Store.settings.value.effect
                 if ((fx == "Según temperatura" && ledTick % 5 == 0) || (fx == "Según batería" && ledTick % 60 == 0)) Device.applyLeds()
-                delay(1000)
+                delay(if (open) 1000L else 3000L)
             }
         }
         // App en primer plano → perfil por juego
@@ -203,7 +205,7 @@ class PanelService : Service() {
                     Store.foreground.value = fg
                     Store.settings.value.games[fg]?.let { Device.applyGameProfile(fg, it) }
                 }
-                delay(2000)
+                delay(3000)
             }
         }
     }

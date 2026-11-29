@@ -4,8 +4,13 @@ import android.media.AudioManager
 import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +20,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +45,8 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val EaseOut120 = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /**
  * Panel completo de la pantalla inferior (OLED 3.92", 1240×1080).
@@ -63,19 +74,19 @@ fun PanelRoot() {
         CompositionLocalProvider(LocalDensity provides density, LocalTok provides tok) {
             AnimatedVisibility(
                 visibleState = shown,
-                enter = fadeIn(tween(200)) +
-                    slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 8 } +
-                    scaleIn(tween(280, easing = FastOutSlowInEasing), initialScale = 0.96f),
-                exit = fadeOut(tween(180)) +
-                    slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 10 } +
-                    scaleOut(tween(220), targetScale = 0.97f),
+                enter = fadeIn(tween(150)) +
+                    slideInVertically(tween(190, easing = EaseOut120)) { it / 12 } +
+                    scaleIn(tween(190, easing = EaseOut120), initialScale = 0.97f),
+                exit = fadeOut(tween(130)) +
+                    slideOutVertically(tween(150, easing = FastOutSlowInEasing)) { it / 14 } +
+                    scaleOut(tween(150), targetScale = 0.98f),
             ) {
                 Column(Modifier.fillMaxSize().background(tok.bg).padding(horizontal = 20.dp, vertical = 14.dp)) {
                     LaunchedEffect(nav.sec, visible) { if (nav.sec != "inicio" || !visible) { Store.editing.value = false; Store.tray.value = false } }
                     StatusBar(nav.sec == "inicio")
                     Spacer(Modifier.height(10.dp))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        Crossfade(nav.sec, animationSpec = tween(160), label = "seccion") { sec ->
+                        Crossfade(nav.sec, animationSpec = tween(140, easing = FastOutSlowInEasing), label = "seccion") { sec ->
                             when (sec) {
                                 "inicio" -> InicioScreen()
                                 "perf", "ct" -> RendimientoScreen()
@@ -167,17 +178,23 @@ private fun Dock(sec: String) {
         items.forEach { (id, label, ico) ->
             val on = id == active
             val shape = RoundedCornerShape(20.dp)
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "dockScale")
+            val bg by animateColorAsState(if (on) t.sel else Color.Transparent, tween(160), label = "dockBg")
+            val fg by animateColorAsState(if (on) t.selTx else t.mu, tween(160), label = "dockFg")
             Row(
                 Modifier.weight(1f).height(56.dp)
-                    .background(if (on) t.sel else Color.Transparent, shape)
+                    .graphicsLayer { scaleX = scale; scaleY = scale }
+                    .background(bg, shape)
                     .clip(shape)
-                    .tap { Store.nav { it.copy(sec = id) } }
+                    .clickable(interactionSource = interaction, indication = null) { Store.nav { it.copy(sec = id) } }
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
             ) {
-                Icon(ico, if (on) t.selTx else t.mu, 22.dp, 2.2f)
-                T(label, 15.5.sp, if (on) FontWeight.ExtraBold else FontWeight.SemiBold, if (on) t.selTx else t.mu, maxLines = 1)
+                Icon(ico, fg, 22.dp, 2.2f)
+                T(label, 15.5.sp, if (on) FontWeight.ExtraBold else FontWeight.SemiBold, fg, maxLines = 1)
             }
         }
     }
@@ -187,11 +204,18 @@ private fun Dock(sec: String) {
 private fun ToastBanner(modifier: Modifier) {
     val t = LocalTok.current
     val msg by Store.message.collectAsState()
-    LaunchedEffect(msg) { if (msg != null) { delay(2400); Store.message.value = null } }
-    msg?.let {
+    var last by remember { mutableStateOf("") }
+    if (msg != null) last = msg!!
+    LaunchedEffect(msg) { if (msg != null) { delay(2200); Store.message.value = null } }
+    AnimatedVisibility(
+        visible = msg != null,
+        modifier = modifier.padding(top = 6.dp),
+        enter = fadeIn(tween(150)) + slideInVertically(tween(180, easing = EaseOut120)) { -it / 2 },
+        exit = fadeOut(tween(140)) + slideOutVertically(tween(140)) { -it / 2 },
+    ) {
         val shape = RoundedCornerShape(20.dp)
-        Box(modifier.padding(top = 6.dp).shadow(14.dp, shape).clip(shape).background(t.sel).padding(horizontal = 22.dp, vertical = 11.dp)) {
-            T(it, 15.5.sp, FontWeight.Bold, t.selTx, maxLines = 2)
+        Box(Modifier.shadow(14.dp, shape).clip(shape).background(t.sel).padding(horizontal = 22.dp, vertical = 11.dp)) {
+            T(last, 15.5.sp, FontWeight.Bold, t.selTx, maxLines = 2)
         }
     }
 }

@@ -38,13 +38,7 @@ jobs:
           find app/src/main/res/font -size 0 -delete
           ls -la app/src/main/res/font
 
-      - name: Llave de firma estable (caché)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: ids-debug-keystore-v1
-
-      - name: Llave de firma propia (si está en los secretos)
+      - name: Llave de firma oficial (única para actualizaciones automáticas)
         env:
           KS_B64: ${{ secrets.IDS_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.IDS_KEYSTORE_PASSWORD }}
@@ -52,12 +46,13 @@ jobs:
           if [ -n "$KS_B64" ]; then
             echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ids.jks"
             echo "IDS_KEYSTORE_FILE=$RUNNER_TEMP/ids.jks" >> "$GITHUB_ENV"
+            echo "Firmando con llave oficial (desde secreto)"
           elif [ -n "$KS_PASS" ] && [ -f signing/ids-release.p12 ]; then
-            # Llave oficial del proyecto (protegida por la contraseña guardada en los secretos)
             echo "IDS_KEYSTORE_FILE=$GITHUB_WORKSPACE/signing/ids-release.p12" >> "$GITHUB_ENV"
-            echo "Firmando con la llave oficial"
+            echo "Firmando con la llave oficial única"
           else
-            echo "::warning::Sin la contraseña IDS_KEYSTORE_PASSWORD se firma con la llave de prueba"
+            echo "::error::Falta IDS_KEYSTORE_PASSWORD para firmar con la llave única oficial"
+            exit 1
           fi
 
       - name: Compilar APK
