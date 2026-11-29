@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=18
+VERSION=19
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -50,13 +50,20 @@ okcomp() {
 
 stock_pids() { for k in $(stock_list | sort -u); do okpkg "$k" && pgrep -f "$k" 2>/dev/null; done; }
 
+kill_stock_pkg() {
+  okpkg "$1" || return
+  am force-stop "$1" >/dev/null 2>&1
+  pkill -9 -f "$1" >/dev/null 2>&1
+}
+
 block() {
   touch "$D/block.on" "$D/hide.on"
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
-    cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-    am force-stop "$k" >/dev/null 2>&1
     pm disable-user --user 0 "$k" >/dev/null 2>&1
+    pm disable "$k" >/dev/null 2>&1
+    cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+    kill_stock_pkg "$k"
   done
   for c in $(comp_list | sort -u); do
     okcomp "$c" && pm disable "$c" >/dev/null 2>&1
@@ -75,16 +82,17 @@ unblock() {
   done
 }
 
-# Apagar el panel de AYN de forma persistente (sin tocar luces, ventilador, launcher ni teclado).
+# Apagar el panel de AYN de forma persistente (deshabilita PRIMERO y luego cierra el proceso BOOT_PROGRESS).
 blockperm() {
   touch "$D/block.on" "$D/perm.on" "$D/hide.on"
   : > "$D/block.tmp"
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
     if pm list packages 2>/dev/null | grep -qx "package:$k"; then
-      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-      am force-stop "$k" >/dev/null 2>&1
       pm disable-user --user 0 "$k" >/dev/null 2>&1
+      pm disable "$k" >/dev/null 2>&1
+      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+      kill_stock_pkg "$k"
       if pm list packages -d 2>/dev/null | grep -qx "package:$k"; then
         echo "$k ok" >> "$D/block.tmp"
       else
@@ -107,15 +115,18 @@ blockperm() {
 
 unblockperm() { rm -f "$D/perm.on" "$D/hide.on"; unblock; rm -f "$D/block.txt"; }
 
-# Mantiene el bloqueo si el sistema intentó reactivar el paquete dedicado del panel.
+# Mantiene el bloqueo si el sistema intentó reactivar o mantener vivo el proceso del panel de AYN.
 keep_blocked() {
   [ -f "$D/block.on" ] || return
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
     if pm list packages -e 2>/dev/null | grep -qx "package:$k"; then
-      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-      am force-stop "$k" >/dev/null 2>&1
       pm disable-user --user 0 "$k" >/dev/null 2>&1
+      pm disable "$k" >/dev/null 2>&1
+      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+    fi
+    if pidof "$k" >/dev/null 2>&1; then
+      kill_stock_pkg "$k"
     fi
   done
 }
@@ -549,8 +560,9 @@ hide_stock() {
       # Cierra la ventana del panel de AYN en esa pantalla (sin matar com.odin.settings ni cortar luces)
       input -d "$d" keyevent 4 >/dev/null 2>&1
       if okpkg "$p" && [ -f "$D/block.on" ]; then
+        pm disable-user --user 0 "$p" >/dev/null 2>&1
         cmd appops set "$p" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-        am force-stop "$p" >/dev/null 2>&1
+        kill_stock_pkg "$p"
       fi
     done
 
