@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=17
+VERSION=18
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -535,36 +535,37 @@ hide_stock() {
     }
     END { flush() }' | sort -u | while read -r d p ty; do
       [ "$p" = "$PKG" ] && continue
+      low=$(echo "$p" | tr 'A-Z' 'a-z')
+      # Nunca tocar lanzador, teclado ni SystemUI
+      case "$low" in *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*) continue;; esac
       matched=0
       for k in $(stock_list | sort -u); do
         [ "$p" = "$k" ] && matched=1 && break
       done
       if [ "$matched" = 0 ]; then
-        low=$(echo "$p" | tr 'A-Z' 'a-z')
-        case "$low" in *dualscreen*|*tcc*|*controlcenter*) matched=1;; esac
+        case "$low" in *odin*|*ayn*|*thor*|*dual*|*tcc*|*controlcenter*|*gameassistant*) matched=1;; esac
       fi
       [ "$matched" = 1 ] || continue
-      if okpkg "$p"; then
-        input -d "$d" keyevent 4 >/dev/null 2>&1
-        if [ -f "$D/block.on" ]; then
-          cmd appops set "$p" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-          am force-stop "$p" >/dev/null 2>&1
-        fi
-      else
-        # Paquete protegido (ej. comparte servicios): solo envía atrás a esa pantalla sin matar el proceso
-        input -d "$d" keyevent 4 >/dev/null 2>&1
+      # Cierra la ventana del panel de AYN en esa pantalla (sin matar com.odin.settings ni cortar luces)
+      input -d "$d" keyevent 4 >/dev/null 2>&1
+      if okpkg "$p" && [ -f "$D/block.on" ]; then
+        cmd appops set "$p" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+        am force-stop "$p" >/dev/null 2>&1
       fi
     done
 
-  # 3) Respaldo por foco actual en displays
+  # 3) Respaldo por foco actual en displays (también cierra overlays de AYN en pantalla != 0)
   d=""
   dumpsys window displays 2>/dev/null | while read -r l; do
     case "$l" in *"Display: mDisplayId="*) d=${l#*mDisplayId=}; d=${d%% *};; esac
     case "$l" in
       *mCurrentFocus=*)
-        for k in $(stock_list | sort -u); do
-          case "$l" in *"$k"*) okpkg "$k" && [ -n "$d" ] && [ "$d" != "0" ] && input -d "$d" keyevent 4 >/dev/null 2>&1; break;; esac
-        done;;
+        [ -n "$d" ] && [ "$d" != "0" ] || continue
+        low=$(echo "$l" | tr 'A-Z' 'a-z')
+        case "$low" in *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*|*"$PKG"*) continue;; esac
+        case "$low" in *odin*|*ayn*|*thor*|*dual*|*tcc*|*controlcenter*)
+          input -d "$d" keyevent 4 >/dev/null 2>&1;;
+        esac;;
     esac
   done
 }

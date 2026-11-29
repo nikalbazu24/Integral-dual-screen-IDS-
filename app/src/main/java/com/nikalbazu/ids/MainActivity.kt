@@ -231,7 +231,9 @@ private fun Setup() {
                         }
 
                         val targets = (listOf("com.odin.dualscreen.assistant") + s.stockPackages + s.stockComponents).distinct()
+                        val probeInfo by Store.lastProbeInfo.collectAsState()
                         T("Objetivos detectados: ${targets.joinToString()}", 13.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
+                        if (probeInfo.isNotBlank()) T("Ventanas vistas abajo:\n$probeInfo", 13.sp, FontWeight.SemiBold, t.v[2], maxLines = 5)
                         if (blockRes.isNotEmpty() && s.stockMode == "block") {
                             T(
                                 blockRes.joinToString("\n") { (pkg, r) ->

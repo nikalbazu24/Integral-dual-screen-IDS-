@@ -226,6 +226,7 @@ class PanelService : Service() {
                 e.display != "proc" && e.display != "0" && e.pkg != packageName &&
                     (Triple(e.display, e.pkg, e.comp) !in beforeKeys || keywords.containsMatchIn(e.pkg) || keywords.containsMatchIn(e.comp))
             }
+            Store.lastProbeInfo.value = appeared.joinToString("\n") { "d${it.display}: ${it.pkg} (${it.comp} · ${it.type})" }
 
             val freshPkgs = appeared.map { it.pkg }.distinct()
                 .filter { safeStock(it) && it !in Store.settings.value.stockPackages && Regex("^[a-zA-Z0-9._]+$").matches(it) }

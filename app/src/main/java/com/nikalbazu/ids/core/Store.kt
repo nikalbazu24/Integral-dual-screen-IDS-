@@ -178,6 +178,8 @@ object Store {
     /** Botón de AYN que se está aprendiendo ahora mismo (null = ninguno). */
     val learningSetting = MutableStateFlow<String?>(null)
     val detectingStock = MutableStateFlow(false)
+    /** Últimas ventanas vistas en pantalla inferior al detectar el panel de AYN (para diagnóstico exacto). */
+    val lastProbeInfo = MutableStateFlow("")
     /** Modo que eligió el ventilador inteligente ahora mismo ("" si no está en Inteligente). */
     val fanNow = MutableStateFlow("")
     /** Modo edición del Inicio y bandeja para agregar tarjetas. */
