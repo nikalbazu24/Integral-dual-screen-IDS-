@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Íconos de línea (cuadro de 24×24), los mismos del boceto. */
+/** Íconos de línea (cuadro de 24×24). */
 object Ico {
     const val INICIO = "M3 11 12 3l9 8M5 9.5V21h14V9.5M10 21v-6h4v6"
     const val CONTROL = "M6 8h12a4 4 0 0 1 4 4v1a3.5 3.5 0 0 1-6.3 2.1L14.5 14h-5l-1.2 1.1A3.5 3.5 0 0 1 2 13v-1a4 4 0 0 1 4-4zM7 10v4M5 12h4M16 11h.01M18 13h.01"
@@ -31,10 +31,14 @@ object Ico {
     const val ROTATE = "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"
     const val RESIZE = "M20 10v10H10M20 20 9 9"
     const val RAM = "M3 7h18v10H3zM7 7v10M11 7v10M15 7v10M5 17v3M19 17v3"
+    const val SUN = "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+    const val VOL = "M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"
+    const val CHECK = "M5 13l4 4L19 7"
+    const val SHIELD = "M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3z"
 }
 
 @Composable
-fun Icon(d: String, color: Color, size: Dp = 26.dp, stroke: Float = 2.2f) {
+fun Icon(d: String, color: Color, size: Dp = 24.dp, stroke: Float = 2.1f) {
     val path = remember(d) { PathParser().parsePathString(d).toPath() }
     Canvas(Modifier.size(size)) {
         scale(this.size.minDimension / 24f, Offset.Zero) {

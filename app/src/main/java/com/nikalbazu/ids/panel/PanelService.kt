@@ -20,6 +20,8 @@ import com.nikalbazu.ids.MainActivity
 import com.nikalbazu.ids.R
 import com.nikalbazu.ids.core.ErrorReporter
 import com.nikalbazu.ids.core.Store
+import com.nikalbazu.ids.core.safeComp
+import com.nikalbazu.ids.core.safeStock
 import com.nikalbazu.ids.priv.Device
 import com.nikalbazu.ids.priv.Helper
 import kotlinx.coroutines.CoroutineScope
@@ -42,8 +44,15 @@ class PanelService : Service() {
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            // Al abrir la consola el sistema puede revivir el panel de fábrica: lo volvemos a dormir.
-            if (i.action == Intent.ACTION_SCREEN_ON && Store.settings.value.replaceStock) Helper.send("freeze")
+            if (i.action == Intent.ACTION_SCREEN_ON) {
+                Helper.ensureRunning()
+                val st = Store.settings.value
+                if (st.stockMode == "block") Helper.send("hide on", "blockperm")
+                else if (st.stockMode == "hide") Helper.send("hide on")
+                if (Store.panelVisible.value) {
+                    scope.launch { delay(300); show() }
+                }
+            }
             if ("sleep" !in Store.settings.value.automation) return
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
@@ -68,15 +77,20 @@ class PanelService : Service() {
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
         })
-        // Limpia la lista: antes se colaban apps de sistema de AYN (por eso se cortaban las luces)
-        Store.update { it.copy(stockPackages = it.stockPackages.filter { p -> com.nikalbazu.ids.core.safeStock(p) }) }
-        Helper.send("stockclear")
-        Store.settings.value.stockPackages.forEach { Helper.send("stockadd $it") }
-        if (Store.needsThaw) { Store.needsThaw = false; Helper.send("thaw", "restoreall"); Store.update { it } }
-        if (Store.settings.value.replaceStock) Helper.send("freeze")
-        if (Store.settings.value.blockStock) Helper.send("block")
+        // Limpia paquetes y componentes para nunca tocar lanzadores, teclado ni luces/ventilador de AYN
+        Store.update {
+            it.copy(
+                stockPackages = it.stockPackages.filter { p -> safeStock(p) },
+                stockComponents = it.stockComponents.filter { c -> safeComp(c) },
+            )
+        }
+        syncStockLists()
+        if (Store.needsThaw) {
+            Store.needsThaw = false
+            Helper.send("thaw", "restoreall")
+        }
         Store.settings.value.aynKey.takeIf { it.isNotBlank() }?.let { Helper.send("aynkey $it") }
-        Helper.send("hide " + if (Store.settings.value.hideStock) "on" else "off")
+        applyStockMode(Store.settings.value.stockMode)
         com.nikalbazu.ids.core.Updater.check(this)
         lastKeyStamp = Helper.lastKey()?.second
         Device.applyLeds()
@@ -84,11 +98,34 @@ class PanelService : Service() {
         loops()
     }
 
+    private fun syncStockLists() {
+        Helper.send("stockclear", "compclear")
+        Store.settings.value.stockPackages.forEach { Helper.send("stockadd $it") }
+        Store.settings.value.stockComponents.forEach { Helper.send("compadd $it") }
+    }
+
+    fun applyStockMode(mode: String) {
+        when (mode) {
+            "block" -> Helper.send("thaw", "hide on", "blockperm")
+            "hide" -> Helper.send("thaw", "unblockperm", "hide on")
+            else -> Helper.send("thaw", "unblockperm", "hide off")
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE -> toggle()
             ACTION_SHOW -> show()
             ACTION_HIDE -> host?.hide()
+            ACTION_BOOT -> {
+                if (Store.settings.value.openOnBoot && SysSettings.canDrawOverlays(this)) {
+                    scope.launch { delay(900); show() }
+                }
+            }
+            ACTION_APPLY_STOCK -> {
+                syncStockLists()
+                applyStockMode(Store.settings.value.stockMode)
+            }
         }
         return START_STICKY
     }
@@ -98,7 +135,6 @@ class PanelService : Service() {
         super.onTaskRemoved(rootIntent)
         runCatching { startForegroundService(Intent(this, PanelService::class.java)) }
     }
-
 
     private fun show() {
         if (!SysSettings.canDrawOverlays(this)) { Store.toast("Falta el permiso para mostrarse sobre otras apps"); return }
@@ -116,7 +152,7 @@ class PanelService : Service() {
     private fun loops() {
         // Cualquier cambio de AYN (barra, panel de AYN) se refleja al instante en los botones
         scope.launch { com.nikalbazu.ids.core.Ayn.values.collect { Device.refreshStates() } }
-        // Botón AYN (lo que anota el ayudante)
+        // Botón AYN: respuesta rápida (50 ms)
         scope.launch {
             while (isActive) {
                 val k = withContext(Dispatchers.IO) { Helper.lastKey() }
@@ -130,12 +166,16 @@ class PanelService : Service() {
                     } else if (Store.learningSetting.value != null) {
                         // Aprendiendo un botón: el botón AYN abre el panel de fábrica, IDS no se mete
                     } else if (k.first == Store.settings.value.aynKey && k.first.isNotBlank()) {
-                        toggle()
                         val st = Store.settings.value
-                        if (st.replaceStock || st.blockStock || st.hideStock || Store.detectingStock.value) detectStock()
+                        if (Store.detectingStock.value) {
+                            detectStock()
+                        } else {
+                            toggle()
+                            if (st.stockMode != "off") Helper.send("hidestock")
+                        }
                     }
                 }
-                delay(120)
+                delay(50)
             }
         }
         // Datos en vivo
@@ -170,41 +210,53 @@ class PanelService : Service() {
 
     private var lastBaseline = 0L
 
-    /** Mira qué ventanas aparecieron justo después del botón AYN: esas son del panel de fábrica. */
+    /** Detecta exactamente qué paquete o componente apareció en la pantalla de abajo al presionar el botón AYN. */
     private fun detectStock() {
         scope.launch {
-            delay(700)
+            delay(650)
             Helper.send("probe 2")
             var waited = 0
-            while (Helper.probeAge(2) > 2500 && waited < 4000) { delay(250); waited += 250 }
-            val before = withContext(Dispatchers.IO) { Helper.readProbe(1) }.toSet()
-            val after = withContext(Dispatchers.IO) { Helper.readProbe(2) }
-            // Las apps de sistema de AYN (luces, ventilador, controles…) NUNCA se tocan: solo el panel
-            val skip = setOf(packageName, "android", "com.android.systemui") + com.nikalbazu.ids.core.PROTECTED
-            val keywords = Regex("odin|ayn|tcc|dualscreen", RegexOption.IGNORE_CASE)
-            val found = after.filter { (d, pkg) ->
-                d != "proc" && pkg !in skip && d != "0" && ((d to pkg) !in before || keywords.containsMatchIn(pkg))
-            }.map { it.second }
-            val fresh = found.distinct().filter { com.nikalbazu.ids.core.safeStock(it) && it !in Store.settings.value.stockPackages && Regex("^[a-zA-Z0-9._]+$").matches(it) }
-            if (fresh.isNotEmpty()) {
-                Store.update { it.copy(stockPackages = (it.stockPackages + fresh).distinct()) }
-                fresh.forEach { Helper.send("stockadd $it") }
-                if (Store.settings.value.replaceStock) Helper.send("freeze")
-                if (Store.settings.value.blockStock) Helper.send("block")
-                Store.log("Panel de AYN detectado: ${fresh.joinToString()}", "AYN")
+            while (Helper.probeAge(2) > 2500 && waited < 4000) { delay(200); waited += 200 }
+            val before = withContext(Dispatchers.IO) { Helper.readProbeDetailed(1) }
+            val beforeKeys = before.map { Triple(it.display, it.pkg, it.comp) }.toSet()
+            val after = withContext(Dispatchers.IO) { Helper.readProbeDetailed(2) }
+            val keywords = Regex("odin|ayn|tcc|dualscreen|dual|controlcenter|assistant", RegexOption.IGNORE_CASE)
+
+            val appeared = after.filter { e ->
+                e.display != "proc" && e.display != "0" && e.pkg != packageName &&
+                    (Triple(e.display, e.pkg, e.comp) !in beforeKeys || keywords.containsMatchIn(e.pkg) || keywords.containsMatchIn(e.comp))
             }
-            if (Store.detectingStock.value) {
-                Store.detectingStock.value = false
-                Store.toast(if (fresh.isEmpty()) "No apareció nada nuevo. Prueba otra vez." else "Detectado: ${fresh.joinToString()}")
+
+            val freshPkgs = appeared.map { it.pkg }.distinct()
+                .filter { safeStock(it) && it !in Store.settings.value.stockPackages && Regex("^[a-zA-Z0-9._]+$").matches(it) }
+
+            val freshComps = appeared.map { it.comp }.distinct()
+                .filter { safeComp(it) && it !in Store.settings.value.stockComponents }
+
+            if (freshPkgs.isNotEmpty() || freshComps.isNotEmpty()) {
+                Store.update {
+                    it.copy(
+                        stockPackages = (it.stockPackages + freshPkgs).distinct(),
+                        stockComponents = (it.stockComponents + freshComps).distinct(),
+                    )
+                }
+                freshPkgs.forEach { Helper.send("stockadd $it") }
+                freshComps.forEach { Helper.send("compadd $it") }
+                applyStockMode(Store.settings.value.stockMode)
+                val summary = (freshPkgs + freshComps).joinToString()
+                Store.log("Panel de AYN detectado: $summary", "AYN")
+                Store.toast("Panel detectado: $summary")
+            } else {
+                Store.toast("No apareció un panel nuevo. Si estaba bloqueado, prueba primero en modo Normal.")
             }
+            Store.detectingStock.value = false
             Helper.send("probe 1")
         }
     }
 
     private fun refreshTelemetry() {
         val st0 = Store.settings.value
-        if ((st0.replaceStock || st0.blockStock || Store.detectingStock.value) && !Store.panelVisible.value &&
-            System.currentTimeMillis() - lastBaseline > 15_000) {
+        if (Store.detectingStock.value && System.currentTimeMillis() - lastBaseline > 5_000) {
             lastBaseline = System.currentTimeMillis(); Helper.send("probe 1")
         }
         Helper.ensureRunning()
@@ -218,7 +270,6 @@ class PanelService : Service() {
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         val ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val uah = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
-        // Algunas consolas informan mA en vez de µA
         val amps = if (abs(ua) > 20000) abs(ua) / 1_000_000f else abs(ua) / 1000f
         val watts = if (mv > 0 && amps > 0f) amps * mv / 1000f else null
         val ampHours = if (uah > 0) uah / 1_000_000f else null
@@ -251,7 +302,6 @@ class PanelService : Service() {
             helperAlive = Helper.alive(),
             maxTodayC = maxOf(prev.maxTodayC, soc ?: 0f),
         )
-        // Lo que se cambie desde la barra de notificaciones o desde AYN también se ve en IDS
         com.nikalbazu.ids.core.ClusterTune.refresh(this, Helper.folder)
         val ayn = com.nikalbazu.ids.core.Ayn.values.value
         if (ayn.isNotEmpty()) {
@@ -262,7 +312,6 @@ class PanelService : Service() {
             if (System.currentTimeMillis() - Device.lastSet > 3000 && ((fanName != null && cur.fan != "Inteligente" && fanName != cur.fan) || (perfName != null && perfName != cur.perf)))
                 Store.update { it.copy(fan = if (it.fan == "Inteligente" || fanName == null) it.fan else fanName, perf = perfName ?: it.perf) }
         }
-        // Ahorro automático al 20 %
         val st = Store.settings.value
         if ("low" in st.battery && !charging && pct in 1..20 && !lowApplied) {
             lowApplied = true
@@ -317,6 +366,8 @@ class PanelService : Service() {
         const val ACTION_TOGGLE = "ids.TOGGLE"
         const val ACTION_SHOW = "ids.SHOW"
         const val ACTION_HIDE = "ids.HIDE"
+        const val ACTION_BOOT = "ids.BOOT"
+        const val ACTION_APPLY_STOCK = "ids.APPLY_STOCK"
         @Volatile var instance: PanelService? = null
 
         fun send(ctx: Context, action: String? = null) {

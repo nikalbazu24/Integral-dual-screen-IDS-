@@ -36,7 +36,13 @@ data class Settings(
     val ct: String = "Stock",
     /** Brillo: mover las dos pantallas juntas con la barra general. */
     val brightLinked: Boolean = true,
-    /** Ocultar el panel de AYN sin dormirlo (recomendado: todo sigue funcionando). */
+    /** Modo sobre el panel original de AYN: "off" (normal), "hide" (ocultar), "block" (apagar/bloquear sin cortar funciones). */
+    val stockMode: String = "block",
+    /** Abrir IDS automáticamente en la pantalla de abajo al encender la consola. */
+    val openOnBoot: Boolean = true,
+    /** Componentes específicos del panel de AYN (pkg/Clase) para desactivar sin tocar servicios del paquete. */
+    val stockComponents: List<String> = emptyList(),
+    /** Ocultar el panel de AYN sin dormirlo (compatibilidad). */
     val hideStock: Boolean = true,
     /** Instalar solo las versiones nuevas. */
     val autoUpdate: Boolean = true,
@@ -136,8 +142,17 @@ val PROTECTED = setOf("com.odin.settings", "com.odin.gameassistant", "com.odin.m
 /** Solo se toca el panel de fábrica: nunca lanzadores, teclados ni apps del sistema. Si esto falla, el inicio de Android se rompe. */
 fun safeStock(p: String): Boolean {
     val l = p.lowercase()
-    if (p in PROTECTED) return false
-    return listOf("launcher", "home", "systemui", "inputmethod", "keyboard", "settings", "android").none { l.contains(it) }
+    if (p in PROTECTED || p == "com.nikalbazu.ids") return false
+    return listOf("launcher", "home", "systemui", "inputmethod", "keyboard", "ime", "settings", "android", "setupwizard").none { l.contains(it) }
+}
+
+/** Componente puntual (pkg/Clase) que puede desactivarse sin apagar luces, ventilador ni lanzador. */
+fun safeComp(comp: String): Boolean {
+    if (!comp.contains('/') || !Regex("^[a-zA-Z0-9._/\\$]+$").matches(comp)) return false
+    val l = comp.lowercase()
+    if (l.startsWith("android/") || l.startsWith("com.android.systemui/") || l.startsWith("com.nikalbazu.ids/")) return false
+    if (listOf("launcher", "home", "systemui", "inputmethod", "keyboard", "ime", "setupwizard", "settingsactivity", "mainsettings").any { l.contains(it) }) return false
+    return listOf("dual", "assistant", "panel", "tcc", "controlcenter", "quick", "float", "overlay", "sidebar", "dock", "dashboard").any { l.contains(it) }
 }
 
 /** Nombres antiguos de botones de AYN → nombres que usa AYN. */
@@ -171,10 +186,15 @@ object Store {
         if (raw != null) runCatching {
             val o = JSONObject(raw)
             var st = decode(o)
-            if (!o.has("migr1") && (st.replaceStock || st.blockStock || st.permStock)) {
-                // Dormir o bloquear el panel de AYN cortaba las luces y otras funciones: se cambia a "ocultar"
-                st = st.copy(replaceStock = false, blockStock = false, permStock = false, hideStock = true)
-                needsThaw = true
+            if (!o.has("migr2")) {
+                // Limpia paquetes peligrosos que versiones viejas pudieron guardar y normaliza escala.
+                st = st.copy(
+                    stockPackages = st.stockPackages.filter { safeStock(it) },
+                    stockComponents = st.stockComponents.filter { safeComp(it) },
+                    replaceStock = false,
+                    size = if (st.size == "Pequeña") "Compacta" else st.size,
+                )
+                if (st.stockPackages.size != decode(o).stockPackages.size) needsThaw = true
             }
             settings.value = st
         }
@@ -217,7 +237,9 @@ object Store {
     private fun encode(s: Settings): JSONObject = JSONObject().apply {
         put("design", s.design); put("palette", s.palette); put("font", s.font); put("size", s.size)
         put("techNumbers", s.techNumbers); put("layout", JSONArray().also { a -> s.layout.forEach { t -> a.put(JSONObject().put("id", t.id).put("x", t.x).put("y", t.y).put("w", t.w).put("h", t.h)) } }); put("widgets", JSONArray(s.widgets.toList()))
-        put("mode", s.mode); put("hz", s.hz); put("perf", s.perf); put("fan2", s.fan); put("brightLinked", s.brightLinked); put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("ct", s.ct)
+        put("mode", s.mode); put("hz", s.hz); put("perf", s.perf); put("fan2", s.fan); put("brightLinked", s.brightLinked)
+        put("stockMode", s.stockMode); put("openOnBoot", s.openOnBoot); put("stockComponents", JSONArray(s.stockComponents))
+        put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("migr2", true); put("ct", s.ct)
         put("caps", JSONObject(s.caps as Map<*, *>)); put("ctOwner2", s.ctOwner); put("autoTune", s.autoTune)
         put("automation", JSONArray(s.automation.toList())); put("toggles", JSONArray(s.toggles.toList()))
         put("ledL", s.ledL); put("ledR", s.ledR); put("ledSame", s.ledSame); put("effect", s.effect)
@@ -268,7 +290,15 @@ object Store {
                 Tile(t.optString("id"), t.optInt("x"), t.optInt("y"), t.optInt("w", 1), t.optInt("h", 1)).takeIf { it.id in Grid.INFO && it.inside() } } } }
                 ?.takeIf { it.isNotEmpty() } ?: d.layout,
             mode = o.optString("mode", d.mode), hz = o.optString("hz", d.hz), perf = o.optString("perf", d.perf),
-            fan = o.optString("fan2", d.fan), brightLinked = o.optBoolean("brightLinked", d.brightLinked), hideStock = o.optBoolean("hideStock", d.hideStock), autoUpdate = o.optBoolean("autoUpdate", d.autoUpdate), ct = o.optString("ct", d.ct), caps = caps,
+            fan = o.optString("fan2", d.fan), brightLinked = o.optBoolean("brightLinked", d.brightLinked),
+            stockMode = o.optString("stockMode", "").takeIf { it in setOf("off", "hide", "block") } ?: when {
+                o.optBoolean("permStock", false) || o.optBoolean("blockStock", false) -> "block"
+                o.optBoolean("hideStock", true) -> "hide"
+                else -> "off"
+            },
+            openOnBoot = o.optBoolean("openOnBoot", d.openOnBoot),
+            stockComponents = o.strings("stockComponents") ?: d.stockComponents,
+            hideStock = o.optBoolean("hideStock", d.hideStock), autoUpdate = o.optBoolean("autoUpdate", d.autoUpdate), ct = o.optString("ct", d.ct), caps = caps,
             ctOwner = o.optString("ctOwner2", d.ctOwner), autoTune = o.optBoolean("autoTune", d.autoTune),
             automation = o.strings("automation")?.toSet() ?: d.automation,
             toggles = o.strings("toggles")?.toSet() ?: d.toggles,

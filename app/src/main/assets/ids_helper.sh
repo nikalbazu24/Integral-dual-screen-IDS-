@@ -2,13 +2,13 @@
 # Integral Dual Screen - ayudante con privilegios.
 # Lo inicia el servicio interno de la Thor (PServerBinder) o "su".
 # Solo ejecuta las órdenes de la lista de abajo; cualquier otra se ignora.
-# Si la app deja de estar viva, devuelve todo a la normalidad y se cierra.
+# Si la app deja de estar viva, devuelve todo lo temporal a la normalidad y se cierra.
 
 D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=15
+VERSION=16
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -20,37 +20,139 @@ echo $$ > "$D/helper.pid"
 own() { chown "$U:$U" "$1" 2>/dev/null; chmod 666 "$1" 2>/dev/null; }
 num() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
 
-# Panel de fábrica: se duerme mientras IDS lo reemplace (también si el sistema lo reinicia al abrir la consola)
-# Lista de paquetes del panel de fábrica: el conocido + los que la app detecte al presionar el botón AYN
+# Lista de paquetes y componentes del panel de fábrica (el conocido + los detectados al presionar el botón AYN)
 stock_list() { echo "$STOCK"; [ -f "$D/stock.list" ] && cat "$D/stock.list"; }
+comp_list() { [ -f "$D/stock_comps.list" ] && cat "$D/stock_comps.list"; }
+
+# NUNCA se desactiva ni congela el lanzador, teclado, SystemUI ni los servicios base de AYN (luces, ventilador, controles).
+okpkg() {
+  low=$(echo "$1" | tr 'A-Z' 'a-z')
+  case "$low" in
+    ''|*[!a-z0-9._]*|android|android.*|com.android.systemui|$PKG|com.odin.settings|com.odin.gameassistant|com.odin.mapping|com.odin.fota|com.odin.factorytest|com.odin.odinlauncher|com.odin.setupwizard|com.qualcomm.qti.performancemode) return 1;;
+    *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*|*settings*|*setupwizard*) return 1;;
+  esac
+  return 0
+}
+
+# Desactivar un componente puntual (pkg/Clase) del panel sin apagar el resto del paquete (luces/ventilador siguen vivos).
+okcomp() {
+  case "$1" in */*) ;; *) return 1;; esac
+  case "$1" in ''|*[!a-zA-Z0-9._/\$]*) return 1;; esac
+  low=$(echo "$1" | tr 'A-Z' 'a-z')
+  case "$low" in
+    android/*|com.android.systemui/*|$PKG/*|*launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*|*setupwizard*|*settingsactivity*|*mainsettings*) return 1;;
+  esac
+  case "$low" in
+    *dual*|*assistant*|*panel*|*tcc*|*controlcenter*|*quick*|*float*|*overlay*|*sidebar*|*dock*|*dashboard*) return 0;;
+  esac
+  return 1
+}
+
 stock_pids() { for k in $(stock_list | sort -u); do okpkg "$k" && pgrep -f "$k" 2>/dev/null; done; }
-okpkg() { case "$1" in ''|*[!a-zA-Z0-9._]*|android|com.android.systemui|$PKG|com.odin.settings|com.odin.gameassistant|com.odin.mapping|com.odin.fota|com.odin.factorytest|com.odin.odinlauncher|com.odin.setupwizard|com.qualcomm.qti.performancemode) return 1;; *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*settings*|android*) return 1;; esac; return 0; }
-block() { touch "$D/block.on"; for k in $(stock_list | sort -u); do okpkg "$k" && pm disable-user --user 0 "$k" >/dev/null 2>&1; done; }
-unblock() { rm -f "$D/block.on"; for k in $(stock_list | sort -u); do okpkg "$k" && pm enable "$k" >/dev/null 2>&1; done; }
-# Quitar para siempre: igual que el bloqueo, pero NO se revierte si IDS se cierra. Anota el resultado de cada paquete.
-blockperm() {
-  touch "$D/block.on" "$D/perm.on"; : > "$D/block.tmp"
+
+block() {
+  touch "$D/block.on" "$D/hide.on"
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
+    cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
     am force-stop "$k" >/dev/null 2>&1
     pm disable-user --user 0 "$k" >/dev/null 2>&1
-    if pm list packages -d 2>/dev/null | grep -qx "package:$k"; then echo "$k ok" >> "$D/block.tmp"
-    elif pm list packages 2>/dev/null | grep -qx "package:$k"; then echo "$k fallo" >> "$D/block.tmp"
-    else echo "$k noexiste" >> "$D/block.tmp"; fi
+  done
+  for c in $(comp_list | sort -u); do
+    okcomp "$c" && pm disable "$c" >/dev/null 2>&1
+  done
+}
+
+unblock() {
+  rm -f "$D/block.on"
+  for k in $(stock_list | sort -u); do
+    okpkg "$k" || continue
+    pm enable "$k" >/dev/null 2>&1
+    cmd appops set "$k" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1
+  done
+  for c in $(comp_list | sort -u); do
+    okcomp "$c" && pm enable "$c" >/dev/null 2>&1
+  done
+}
+
+# Apagar el panel de AYN de forma persistente (sin tocar luces, ventilador, launcher ni teclado).
+blockperm() {
+  touch "$D/block.on" "$D/perm.on" "$D/hide.on"
+  : > "$D/block.tmp"
+  for k in $(stock_list | sort -u); do
+    okpkg "$k" || continue
+    if pm list packages 2>/dev/null | grep -qx "package:$k"; then
+      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+      am force-stop "$k" >/dev/null 2>&1
+      pm disable-user --user 0 "$k" >/dev/null 2>&1
+      if pm list packages -d 2>/dev/null | grep -qx "package:$k"; then
+        echo "$k ok" >> "$D/block.tmp"
+      else
+        echo "$k overlay" >> "$D/block.tmp"
+      fi
+    else
+      echo "$k noexiste" >> "$D/block.tmp"
+    fi
+  done
+  for c in $(comp_list | sort -u); do
+    okcomp "$c" || continue
+    if pm disable "$c" >/dev/null 2>&1; then
+      echo "$c ok" >> "$D/block.tmp"
+    else
+      echo "$c fallo" >> "$D/block.tmp"
+    fi
   done
   mv "$D/block.tmp" "$D/block.txt"; own "$D/block.txt"
 }
-unblockperm() { rm -f "$D/perm.on"; unblock; rm -f "$D/block.txt"; }
+
+unblockperm() { rm -f "$D/perm.on" "$D/hide.on"; unblock; rm -f "$D/block.txt"; }
+
+# Mantiene el bloqueo si el sistema intentó reactivar el paquete dedicado del panel.
+keep_blocked() {
+  [ -f "$D/block.on" ] || return
+  for k in $(stock_list | sort -u); do
+    okpkg "$k" || continue
+    if pm list packages -e 2>/dev/null | grep -qx "package:$k"; then
+      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+      am force-stop "$k" >/dev/null 2>&1
+      pm disable-user --user 0 "$k" >/dev/null 2>&1
+    fi
+  done
+}
+
+# Captura ventanas visibles por pantalla: "displayId paquete componente tipo"
 probe() {
   dumpsys window windows 2>/dev/null | awk '
-    /Window #/ { if (pkg != "" && disp != "") print disp, pkg; pkg = ""; disp = "" }
-    { for (i = 1; i <= NF; i++) {
+    function flush() {
+      if (vis == 1 && pkg != "" && disp != "") {
+        if (comp == "") comp = "-"
+        if (ty == "") ty = "-"
+        print disp, pkg, comp, ty
+      }
+      pkg = ""; disp = ""; comp = ""; ty = ""; vis = 0
+    }
+    /Window #[0-9]+ Window\{/ {
+      flush()
+      s = $0
+      sub(/^.*Window\{[^ ]+ [^ ]+ /, "", s)
+      sub(/\}.*$/, "", s)
+      gsub(/ /, "_", s)
+      comp = s
+    }
+    /mViewVisibility=0x0/ { vis = 1 }
+    /isOnScreen=true/ { vis = 1 }
+    {
+      for (i = 1; i <= NF; i++) {
         if ($i ~ /^mDisplayId=/) { split($i, a, "="); disp = a[2] }
-        if ($i ~ /^package=/) { split($i, b, "="); pkg = b[2] } } }
-    END { if (pkg != "" && disp != "") print disp, pkg }' | sort -u > "$D/probe.tmp"
+        if ($i ~ /^package=/) { split($i, b, "="); pkg = b[2] }
+        if ($i ~ /^ty=/) { split($i, c, "="); ty = c[2] }
+      }
+    }
+    END { flush() }' | sort -u > "$D/probe.tmp"
   ps -A -o NAME 2>/dev/null | grep -iE "odin|ayn|tcc|dual" | sed 's/^/proc /' >> "$D/probe.tmp"
   mv "$D/probe.tmp" "$D/probe_$1.txt"; own "$D/probe_$1.txt"
 }
+
 thaw() { rm -f "$D/freeze.on"; for p in $(stock_pids); do kill -CONT "$p" 2>/dev/null; done; }
 freeze() { touch "$D/freeze.on"; for p in $(stock_pids); do kill -STOP "$p" 2>/dev/null; done; }
 keep_frozen() { [ -f "$D/freeze.on" ] && for p in $(stock_pids); do kill -STOP "$p" 2>/dev/null; done; }
@@ -254,24 +356,38 @@ run() {
       m=$(cat "/sys/class/backlight/$a/max_brightness" 2>/dev/null); num "$m" || m=255
       echo $(( b * m / 100 )) > "/sys/class/backlight/$a/brightness";;
     restoreall)
-      rm -f "$D/perm.on" "$D/block.on" "$D/block.txt"
+      rm -f "$D/perm.on" "$D/block.on" "$D/hide.on" "$D/freeze.on" "$D/block.txt"
+      for p in $(stock_pids); do kill -CONT "$p" 2>/dev/null; done
       : > "$D/restore.tmp"
       for k in $( (stock_list; pm list packages -d 2>/dev/null | sed 's/package://' | grep -iE "odin|ayn|thor|dual") | sort -u); do
         case "$k" in ''|*[!a-zA-Z0-9._]*|com.odin.setupwizard) continue;; esac
+        cmd appops set "$k" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1
         pm enable "$k" >/dev/null 2>&1 && echo "$k" >> "$D/restore.tmp"
+      done
+      for comp in $(comp_list | sort -u); do
+        okcomp "$comp" && pm enable "$comp" >/dev/null 2>&1 && echo "$comp" >> "$D/restore.tmp"
       done
       mv "$D/restore.tmp" "$D/restore.txt"; own "$D/restore.txt";;
     aynkey) case "$a" in ''|*[!A-Za-z0-9_]*) return;; esac; echo "$a" > "$D/aynkey";;
     hide) case "$a" in on) touch "$D/hide.on";; off) rm -f "$D/hide.on";; esac;;
+    hidestock) hide_stock;;
     selfupdate)
-      # Instala la versión nueva descargada por la app (misma firma) y vuelve a abrir el panel
       [ -f "$D/update.apk" ] || return
       ( sz=$(stat -c %s "$D/update.apk")
         pm install -r -S "$sz" < "$D/update.apk" > "$D/update.log" 2>&1
         own "$D/update.log"
         am start-foreground-service -n $PKG/.panel.PanelService >/dev/null 2>&1
         rm -f "$D/update.apk" ) </dev/null >/dev/null 2>&1 &;;
-    tempunblock) for k in $(stock_list | sort -u); do okpkg "$k" && pm enable "$k" >/dev/null 2>&1; done;;
+    tempunblock)
+      rm -f "$D/hide.on"
+      for k in $(stock_list | sort -u); do
+        okpkg "$k" || continue
+        pm enable "$k" >/dev/null 2>&1
+        cmd appops set "$k" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1
+      done
+      for comp in $(comp_list | sort -u); do
+        okcomp "$comp" && pm enable "$comp" >/dev/null 2>&1
+      done;;
     audit) rm -f "$D/audit.ok"; audit </dev/null >/dev/null 2>&1 &;;
     cap)
       case "$a" in 0|3|7) ;; *) return;; esac
@@ -304,12 +420,10 @@ run() {
       [ "$a" = force_landscape ] && [ "$b" = 0 ] && wm set-ignore-orientation-request false >/dev/null 2>&1
       settings put system "$a" "$b";;
     lights)
-      # lights encendido(1/0) colorIzq colorDer brillo(0-100)  · colores RRGGBB
       case "$b$c" in *[!0-9A-Fa-f]*) return;; esac
       num "$a" && num "$d" || return
       fx_stop; lights_set "$a" "$b" "$c" "$d";;
     fxb)
-      # Respirar: solo cambia la intensidad del color (no apaga ni toca el brillo general)
       case "$a" in *[!0-9A-Fa-f]*|'') return;; esac
       fx_stop; lights_set 1 "$a" "$a" "$b"
       r=$((16#${a%????})); g=$((16#$(echo $a | cut -c3-4))); bl=$((16#${a#????}))
@@ -324,7 +438,6 @@ run() {
           LC=""; settings put system joystick_led_light_picker_color "#ff$col,#ff$col"; sleep 0.5; done; done ) &
       FXP=$!;;
     dbright)
-      # Brillo de la pantalla de abajo como lo hace AYN: DisplayManager.setBrightness(pantalla, 0..1)
       num "$a" && num "$b" || return
       case "$c" in ''|*[!0-9.]*) return;; esac
       service call display "$a" i32 "$b" f "$c" >/dev/null 2>&1;;
@@ -338,6 +451,8 @@ run() {
     probe) case "$a" in 1|2) probe "$a";; esac;;
     stockadd) okpkg "$a" && { grep -qx "$a" "$D/stock.list" 2>/dev/null || echo "$a" >> "$D/stock.list"; } && [ -f "$D/freeze.on" ] && freeze;;
     stockclear) rm -f "$D/stock.list";;
+    compadd) okcomp "$a" && { grep -qx "$a" "$D/stock_comps.list" 2>/dev/null || echo "$a" >> "$D/stock_comps.list"; };;
+    compclear) rm -f "$D/stock_comps.list";;
     block) block;;
     blockperm) blockperm;;
     unblockperm) unblockperm;;
@@ -364,15 +479,58 @@ run() {
   esac
 }
 
-# Cierra la ventana del panel de AYN (como apretar "atrás" en esa pantalla) sin detener la app de AYN
+# Oculta/cierra inmediatamente el panel visual de AYN sin matar servicios base (luces, ventilador, botones).
 hide_stock() {
+  # 1) Cierra paneles de sistema/diálogos si el panel de AYN escucha CLOSE_SYSTEM_DIALOGS
+  am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
+
+  # 2) Revisa ventanas visibles en pantalla secundaria (incluye overlays y actividades)
+  dumpsys window windows 2>/dev/null | awk '
+    function flush() {
+      if (vis == 1 && disp != "" && disp != "0" && pkg != "") print disp, pkg, ty
+      disp = ""; pkg = ""; ty = ""; vis = 0
+    }
+    /Window #[0-9]+ Window\{/ { flush() }
+    /mViewVisibility=0x0/ { vis = 1 }
+    /isOnScreen=true/ { vis = 1 }
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^mDisplayId=/) { split($i, a, "="); disp = a[2] }
+        if ($i ~ /^package=/) { split($i, b, "="); pkg = b[2] }
+        if ($i ~ /^ty=/) { split($i, c, "="); ty = c[2] }
+      }
+    }
+    END { flush() }' | sort -u | while read -r d p ty; do
+      [ "$p" = "$PKG" ] && continue
+      matched=0
+      for k in $(stock_list | sort -u); do
+        [ "$p" = "$k" ] && matched=1 && break
+      done
+      if [ "$matched" = 0 ]; then
+        low=$(echo "$p" | tr 'A-Z' 'a-z')
+        case "$low" in *dualscreen*|*tcc*|*controlcenter*) matched=1;; esac
+      fi
+      [ "$matched" = 1 ] || continue
+      if okpkg "$p"; then
+        input -d "$d" keyevent 4 >/dev/null 2>&1
+        if [ -f "$D/block.on" ]; then
+          cmd appops set "$p" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
+          am force-stop "$p" >/dev/null 2>&1
+        fi
+      else
+        # Paquete protegido (ej. comparte servicios): solo envía atrás a esa pantalla sin matar el proceso
+        input -d "$d" keyevent 4 >/dev/null 2>&1
+      fi
+    done
+
+  # 3) Respaldo por foco actual en displays
   d=""
   dumpsys window displays 2>/dev/null | while read -r l; do
     case "$l" in *"Display: mDisplayId="*) d=${l#*mDisplayId=}; d=${d%% *};; esac
     case "$l" in
       *mCurrentFocus=*)
         for k in $(stock_list | sort -u); do
-          case "$l" in *"$k"*) okpkg "$k" && [ -n "$d" ] && input -d "$d" keyevent 4 >/dev/null 2>&1; break;; esac
+          case "$l" in *"$k"*) okpkg "$k" && [ -n "$d" ] && [ "$d" != "0" ] && input -d "$d" keyevent 4 >/dev/null 2>&1; break;; esac
         done;;
     esac
   done
@@ -385,9 +543,9 @@ hide_stock() {
     echo "$code $(date +%s)$RANDOM" > "$D/key.tmp"
     mv "$D/key.tmp" "$D/key.evt"
     own "$D/key.evt"
-    # Ocultar el panel de AYN sin dormirlo (así luces, ventilador y lo demás siguen funcionando)
+    # Suprimir el panel original de AYN al instante sin tocar luces ni ventilador
     if [ -f "$D/hide.on" ] && [ "$code" = "$(cat "$D/aynkey" 2>/dev/null)" ]; then
-      ( sleep 0.3; hide_stock; sleep 0.5; hide_stock ) &
+      ( sleep 0.06; hide_stock; sleep 0.18; hide_stock; sleep 0.45; hide_stock ) &
     fi
   done ) &
 KW=$!
@@ -405,6 +563,7 @@ while true; do
     [ $miss -ge 20 ] && cleanup
     keep_frozen
   fi
+  [ $((n % 60)) -eq 5 ] && keep_blocked
   for f in "$D"/cmd_*; do
     [ -f "$f" ] || continue
     while read -r c1 c2 c3 c4 c5 c6; do run "$c1" "$c2" "$c3" "$c4" "$c5" "$c6"; done < "$f"

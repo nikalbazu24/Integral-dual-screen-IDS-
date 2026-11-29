@@ -10,6 +10,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -24,7 +25,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.nikalbazu.ids.core.Store
 import com.nikalbazu.ids.ui.PanelRoot
 
-/** Ventana del panel sobre la pantalla de abajo. Se muestra y oculta sin perder lo que había debajo. */
+/** Ventana del panel sobre la pantalla de abajo. Se muestra y oculta al frente sin perder lo que había debajo. */
 class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
@@ -54,9 +55,19 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
             ?: all.firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
     }
 
+    private fun detachViewOnly() {
+        runCatching { view?.let { wm?.removeViewImmediate(it) } }
+        view = null
+        wm = null
+        params = null
+        displayId = -1
+    }
+
     private fun attach(): Boolean {
-        if (view != null) return true
         val display = findBottomDisplay() ?: return false
+        if (view != null && displayId == display.displayId) return true
+        if (view != null && displayId != display.displayId) detachViewOnly()
+
         displayId = display.displayId
         val wctx = base.createDisplayContext(display)
             .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
@@ -65,10 +76,11 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.TOP or Gravity.START; title = "IDS panel" }
         val v = ComposeView(wctx).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setViewTreeLifecycleOwner(this@OverlayHost)
             setViewTreeSavedStateRegistryOwner(this@OverlayHost)
             setViewTreeViewModelStoreOwner(this@OverlayHost)
@@ -82,10 +94,21 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
 
     private val handler = Handler(Looper.getMainLooper())
 
-    /** Aparece con animación: primero la ventana, luego el contenido entra deslizándose. */
+    /** Aparece con animación y sube la ventana al tope del Z-order para tapar cualquier panel de fábrica. */
     fun show(): Boolean {
+        val wasVisible = Store.panelVisible.value
         if (!attach()) return false
         handler.removeCallbacksAndMessages(null)
+        val v = view
+        val p = params
+        if (!wasVisible && v != null && p != null) {
+            // Re-agregar sube el overlay encima de cualquier otra ventana abierta después (ej. panel de AYN)
+            runCatching {
+                wm?.removeViewImmediate(v)
+                p.flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                wm?.addView(v, p)
+            }
+        }
         view?.visibility = View.VISIBLE
         setFlags(touchable = true, focusable = false)
         Store.panelVisible.value = true
@@ -108,7 +131,7 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
 
     private fun setFlags(touchable: Boolean, focusable: Boolean) {
         val p = params ?: return
-        var f = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        var f = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (!touchable) f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         if (!focusable) f = f or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         p.flags = f
@@ -117,8 +140,7 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
-        runCatching { view?.let { wm?.removeView(it) } }
-        view = null
+        detachViewOnly()
         registry.currentState = Lifecycle.State.DESTROYED
         store.clear()
         Store.panelVisible.value = false

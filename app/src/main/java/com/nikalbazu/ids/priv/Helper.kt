@@ -17,7 +17,9 @@ object Helper {
     private lateinit var ctx: Context
     private var lastLaunch = 0L
     var method: String = "ninguno"; private set
-    private const val VERSION = "15"
+    private const val VERSION = "16"
+    private var lastKeyMtime = 0L
+    private var lastKeyCached: Pair<String, String>? = null
     /** Todo lo que toca archivos va en segundo plano para que el panel nunca se trabe. */
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ids-helper").apply { isDaemon = true } }
 
@@ -80,11 +82,15 @@ object Helper {
 
     fun snapAge(n: Int): Long = File(dir, "snap_$n.txt").let { if (it.exists()) System.currentTimeMillis() - it.lastModified() else Long.MAX_VALUE }
 
-    /** Ventanas visibles por pantalla ("pantalla paquete") y procesos de AYN ("proc nombre"). */
-    fun readProbe(n: Int): List<Pair<String, String>> = runCatching {
+    data class ProbeEntry(val display: String, val pkg: String, val comp: String, val type: String)
+
+    /** Ventanas visibles por pantalla ("pantalla paquete componente tipo") y procesos de AYN ("proc nombre"). */
+    fun readProbe(n: Int): List<Pair<String, String>> = readProbeDetailed(n).map { it.display to it.pkg }
+
+    fun readProbeDetailed(n: Int): List<ProbeEntry> = runCatching {
         File(dir, "probe_$n.txt").readLines().mapNotNull { l ->
             val p = l.trim().split(" ")
-            if (p.size >= 2) p[0] to p[1] else null
+            if (p.size >= 2) ProbeEntry(p[0], p[1], p.getOrElse(2) { "-" }, p.getOrElse(3) { "-" }) else null
         }
     }.getOrDefault(emptyList())
 
@@ -117,8 +123,15 @@ object Helper {
 
     /** Última tecla física vista por el ayudante: (código, marca única). */
     fun lastKey(): Pair<String, String>? = runCatching {
-        val parts = File(dir, "key.evt").readText().trim().split(" ")
-        if (parts.size >= 2) parts[0] to parts[1] else null
+        val f = File(dir, "key.evt")
+        if (!f.exists()) return null
+        val m = f.lastModified()
+        if (m == lastKeyMtime && lastKeyCached != null) return lastKeyCached
+        val parts = f.readText().trim().split(" ")
+        if (parts.size >= 2) {
+            lastKeyMtime = m
+            (parts[0] to parts[1]).also { lastKeyCached = it }
+        } else null
     }.getOrNull()
 
     fun statusText(): String = when {
