@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,14 +31,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nikalbazu.ids.core.Store
+import com.nikalbazu.ids.priv.Device
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Panel completo de la pantalla de abajo.
- * Escala real pensada para la pantalla OLED de 3.92" (1240×1080): lectura amplia y nítida.
+ * Panel completo de la pantalla inferior (OLED 3.92", 1240×1080).
+ * Diseño minimalista en 4 pestañas con escala real de lectura.
  */
 @Composable
 fun PanelRoot() {
@@ -59,7 +61,6 @@ fun PanelRoot() {
         val px = constraints.maxWidth.toFloat().coerceAtLeast(320f)
         val density = Density(px / baseW, 1f)
         CompositionLocalProvider(LocalDensity provides density, LocalTok provides tok) {
-            // Al estar oculto, el contenido se retira por completo: no consume nada mientras juegas.
             AnimatedVisibility(
                 visibleState = shown,
                 enter = fadeIn(tween(200)) +
@@ -77,11 +78,8 @@ fun PanelRoot() {
                         Crossfade(nav.sec, animationSpec = tween(160), label = "seccion") { sec ->
                             when (sec) {
                                 "inicio" -> InicioScreen()
-                                "control" -> ControlScreen()
-                                "ct" -> ClusterTuneScreen()
-                                "hw" -> HardwareScreen()
-                                "juegos" -> JuegosScreen()
-                                "herr" -> HerramientasScreen()
+                                "perf", "ct" -> RendimientoScreen()
+                                "consola", "control", "hw", "juegos", "herr" -> ConsolaScreen()
                                 else -> PersonalizarScreen()
                             }
                         }
@@ -99,30 +97,28 @@ fun PanelRoot() {
 private fun StatusBar(inicio: Boolean) {
     val t = LocalTok.current
     val tele by Store.tele.collectAsState()
+    val fg by Store.foreground.collectAsState()
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(15_000) } }
     val es = Locale("es", "CL")
-    val date = SimpleDateFormat("EEE d MMM", es).format(now).replace(".", "").replaceFirstChar { it.uppercase() }
+    val subtitle = fg?.let { Device.label(it) }
+        ?: SimpleDateFormat("EEE d MMM", es).format(now).replace(".", "").replaceFirstChar { it.uppercase() }
 
-    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-        T(SimpleDateFormat("HH:mm", es).format(now), 32.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
-        Spacer(Modifier.width(10.dp))
-        T(date, 16.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
-        Spacer(Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        T(SimpleDateFormat("HH:mm", es).format(now), 30.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
+        Box(Modifier.width(1.dp).height(18.dp).background(t.line))
+        T(subtitle, 15.5.sp, FontWeight.SemiBold, t.mu, modifier = Modifier.weight(1f), maxLines = 1)
         if (inicio) {
             val editing by Store.editing.collectAsState()
             if (editing) {
-                Pill("+ Tarjeta", false, height = 40.dp, size = 14.sp) { Store.tray.value = true }
-                Spacer(Modifier.width(8.dp))
-                Pill("Restablecer", false, height = 40.dp, size = 14.sp) {
-                    Store.update { it.copy(layout = com.nikalbazu.ids.core.Grid.DEFAULT) }; Store.toast("Inicio restablecido")
+                Pill("+ Tarjeta", false, height = 38.dp, size = 14.sp) { Store.tray.value = true }
+                Pill("Restablecer", false, height = 38.dp, size = 14.sp) {
+                    Store.update { it.copy(layout = com.nikalbazu.ids.core.Grid.DEFAULT) }; Store.toast("Panel restablecido")
                 }
-                Spacer(Modifier.width(8.dp))
             }
-            Pill(if (editing) "Listo" else "Editar", editing, height = 40.dp, size = 14.sp) {
+            Pill(if (editing) "Listo" else "Editar", editing, height = 38.dp, size = 14.sp) {
                 Store.editing.value = !editing; Store.tray.value = false
             }
-            Spacer(Modifier.width(10.dp))
         }
         if (!tele.helperAlive) {
             val wShape = RoundedCornerShape(18.dp)
@@ -130,24 +126,20 @@ private fun StatusBar(inicio: Boolean) {
                 contentAlignment = Alignment.Center) {
                 T("Sin sistema", 13.5.sp, FontWeight.Bold, t.v[0], maxLines = 1)
             }
-            Spacer(Modifier.width(10.dp))
         }
-        val shape = RoundedCornerShape(22.dp)
+        val shape = RoundedCornerShape(20.dp)
         Row(
-            Modifier.height(42.dp).clip(shape).background(t.track).border(1.dp, t.line, shape).padding(horizontal = 14.dp),
+            Modifier.height(40.dp).clip(shape).background(t.track).border(1.dp, t.line, shape).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.width(28.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(t.tx).padding(2.dp)) {
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(2.dp)).background(t.bg).padding(1.dp)) {
-                    Box(Modifier.fillMaxHeight().fillMaxWidth(tele.batteryPct / 100f).background(if (tele.batteryPct <= 20) t.v[0] else t.v[1]))
-                }
-            }
+            Box(Modifier.size(9.dp).clip(CircleShape).background(if (tele.batteryPct <= 20) t.v[0] else t.v[1]))
             AnimatedVisibility(tele.charging, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                Icon(Ico.BOLT, t.v[1], 20.dp, 2.5f)
+                Icon(Ico.BOLT, t.v[1], 19.dp, 2.5f)
             }
-            T("${tele.batteryPct}%", 18.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
+            T("${tele.batteryPct}%", 17.5.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
             val extra = when {
                 tele.charging -> "cargando"
+                tele.watts != null -> String.format(es, "%.1f W", tele.watts)
                 tele.minutesLeft != null -> "${tele.minutesLeft!! / 60}h ${tele.minutesLeft!! % 60}m"
                 else -> ""
             }
@@ -159,26 +151,33 @@ private fun StatusBar(inicio: Boolean) {
 @Composable
 private fun Dock(sec: String) {
     val t = LocalTok.current
+    val active = when (sec) {
+        "inicio" -> "inicio"
+        "perf", "ct" -> "perf"
+        "consola", "control", "hw", "juegos", "herr" -> "consola"
+        else -> "ajustes"
+    }
     val items = listOf(
-        Triple("inicio", "Inicio", Ico.INICIO),
-        Triple("control", "Control", Ico.CONTROL),
-        Triple("ct", "ClusterTune", Ico.CT),
-        Triple("hw", "Hardware", Ico.HW),
-        Triple("juegos", "Juegos", Ico.JUEGOS),
-        Triple("herr", "Útiles", Ico.HERR),
-        Triple("pers", "Ajustes", Ico.PERS),
+        Triple("inicio", "Panel", Ico.PANEL),
+        Triple("perf", "Rendimiento", Ico.BOLT),
+        Triple("consola", "Consola", Ico.CONTROL),
+        Triple("ajustes", "Ajustes", Ico.PERS),
     )
-    Row(Modifier.fillMaxWidth().card(t, null, 28.dp).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    Row(Modifier.fillMaxWidth().card(t, null, 26.dp).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items.forEach { (id, label, ico) ->
-            val on = id == sec
-            val shape = RoundedCornerShape(22.dp)
-            val base = if (on) Modifier.background(t.sel, shape) else Modifier.background(Color.Transparent, shape)
-            Column(
-                Modifier.weight(1f).height(62.dp).then(base).clip(shape).tap { Store.nav { it.copy(sec = id) } }.padding(horizontal = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            val on = id == active
+            val shape = RoundedCornerShape(20.dp)
+            Row(
+                Modifier.weight(1f).height(56.dp)
+                    .background(if (on) t.sel else Color.Transparent, shape)
+                    .clip(shape)
+                    .tap { Store.nav { it.copy(sec = id) } }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
             ) {
-                Icon(ico, if (on) t.selTx else t.mu, 22.dp, 2.1f)
-                T(label, 13.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) t.selTx else t.mu, maxLines = 1)
+                Icon(ico, if (on) t.selTx else t.mu, 22.dp, 2.2f)
+                T(label, 15.5.sp, if (on) FontWeight.ExtraBold else FontWeight.SemiBold, if (on) t.selTx else t.mu, maxLines = 1)
             }
         }
     }
@@ -188,11 +187,11 @@ private fun Dock(sec: String) {
 private fun ToastBanner(modifier: Modifier) {
     val t = LocalTok.current
     val msg by Store.message.collectAsState()
-    LaunchedEffect(msg) { if (msg != null) { delay(2600); Store.message.value = null } }
+    LaunchedEffect(msg) { if (msg != null) { delay(2400); Store.message.value = null } }
     msg?.let {
-        val shape = RoundedCornerShape(22.dp)
-        Box(modifier.padding(top = 6.dp).shadow(14.dp, shape).clip(shape).background(t.sel).padding(horizontal = 22.dp, vertical = 12.dp)) {
-            T(it, 16.sp, FontWeight.Bold, t.selTx, maxLines = 2)
+        val shape = RoundedCornerShape(20.dp)
+        Box(modifier.padding(top = 6.dp).shadow(14.dp, shape).clip(shape).background(t.sel).padding(horizontal = 22.dp, vertical = 11.dp)) {
+            T(it, 15.5.sp, FontWeight.Bold, t.selTx, maxLines = 2)
         }
     }
 }

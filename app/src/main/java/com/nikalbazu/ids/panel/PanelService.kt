@@ -281,9 +281,14 @@ class PanelService : Service() {
 
         fun i(k: String) = m[k]?.toIntOrNull()
         fun l(k: String) = m[k]?.toLongOrNull()
+        fun fl(k: String) = m[k]?.toFloatOrNull()
         val soc = i("soc")?.takeIf { it > 0 }?.let { if (it > 1000) it / 1000f else it.toFloat() }
+        val fpsRaw = fl("fps")?.takeIf { it in 1f..240f }
         val prev = Store.tele.value
+        val nextHist = if (fpsRaw != null) (prev.fpsHistory + fpsRaw).takeLast(24) else prev.fpsHistory
         Store.tele.value = prev.copy(
+            fps = fpsRaw ?: prev.fps,
+            fpsHistory = nextHist,
             socC = soc ?: prev.socC,
             batteryC = tempTenths / 10f,
             batteryPct = pct,

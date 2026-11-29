@@ -2,7 +2,7 @@ package com.nikalbazu.ids.core
 
 import kotlin.math.abs
 
-/** Una tarjeta del Inicio en la cuadrícula de 12 × 6. */
+/** Una tarjeta del Panel principal en la cuadrícula de 12 × 6. */
 data class Tile(val id: String, val x: Int, val y: Int, val w: Int, val h: Int) {
     fun hits(o: Tile) = x < o.x + o.w && o.x < x + w && y < o.y + o.h && o.y < y + h
     fun inside() = x >= 0 && y >= 0 && x + w <= Grid.COLS && y + h <= Grid.ROWS
@@ -16,24 +16,27 @@ object Grid {
 
     /** color = índice de la paleta (0..4) */
     val INFO = linkedMapOf(
-        "temp" to TileInfo("Temperatura", "Anillo con colores", 1, 2, 2, 4, 3),
-        "consola" to TileInfo("Consola", "Pantallas, Hz, modo, ventilador", 2, 3, 2, 6, 3),
-        "ct" to TileInfo("ClusterTune", "Perfil, topes y Auto Tune", 3, 3, 1, 10, 1),
-        "stats" to TileInfo("Rendimiento", "CPU, GPU, RAM y consumo", 0, 2, 1, 12, 1),
-        "brillo" to TileInfo("Brillo", "Las dos pantallas", 4, 1, 1, 1, 5),
-        "volumen" to TileInfo("Volumen", "Barra de sonido", 2, 1, 1, 1, 5),
-        "accesos" to TileInfo("Accesos", "Direct power, landscape…", 1, 2, 1, 10, 1),
-        "luces" to TileInfo("Luces", "Color de los sticks", 2, 2, 1, 3, 2),
-        "fan" to TileInfo("Ventilador", "Velocidad y modo", 1, 2, 1, 3, 2),
-        "bateria" to TileInfo("Batería", "Porcentaje y tiempo", 1, 2, 1, 3, 2),
+        "temp" to TileInfo("Temperatura", "Anillo de chip y ventilador", 1, 2, 2, 5, 3),
+        "consola" to TileInfo("Consola", "Rendimiento, ventilador, Hz", 2, 3, 2, 7, 3),
+        "fps" to TileInfo("FPS arriba", "Contador exacto y gráfica", 1, 3, 1, 6, 1),
+        "stats" to TileInfo("Rendimiento", "CPU, GPU, RAM y consumo", 0, 2, 1, 6, 1),
+        "brillo" to TileInfo("Brillo", "Las dos pantallas", 4, 1, 1, 6, 1),
+        "volumen" to TileInfo("Volumen", "Barra de sonido", 2, 1, 1, 6, 1),
+        "accesos" to TileInfo("Accesos", "Carga directa, captura…", 1, 2, 1, 12, 1),
+        "ct" to TileInfo("ClusterTune", "Perfil y topes rápidos", 3, 3, 1, 12, 1),
+        "luces" to TileInfo("Luces", "Color de los sticks", 2, 2, 1, 4, 2),
+        "fan" to TileInfo("Ventilador", "Velocidad y modo", 1, 2, 1, 4, 2),
+        "bateria" to TileInfo("Batería", "Porcentaje y tiempo", 1, 2, 1, 4, 2),
         "reloj" to TileInfo("Reloj", "Hora grande", 4, 2, 1, 4, 2),
-        "musica" to TileInfo("Música", "Anterior, pausa, siguiente", 0, 2, 1, 3, 1),
+        "musica" to TileInfo("Música", "Anterior, pausa, siguiente", 0, 2, 1, 4, 1),
         "juego" to TileInfo("Juego abierto", "Cerrar o ver su perfil", 4, 3, 1, 6, 1),
     )
 
     val DEFAULT = listOf(
-        Tile("brillo", 0, 0, 1, 5), Tile("temp", 1, 0, 4, 3), Tile("consola", 5, 0, 6, 3), Tile("volumen", 11, 0, 1, 5),
-        Tile("accesos", 1, 3, 10, 1), Tile("ct", 1, 4, 10, 1), Tile("stats", 0, 5, 12, 1),
+        Tile("temp", 0, 0, 5, 3), Tile("consola", 5, 0, 7, 3),
+        Tile("fps", 0, 3, 6, 1), Tile("stats", 6, 3, 6, 1),
+        Tile("brillo", 0, 4, 6, 1), Tile("volumen", 6, 4, 6, 1),
+        Tile("accesos", 0, 5, 12, 1),
     )
 
     /** La tarjeta fija queda donde se soltó; las demás se quedan si caben o buscan el hueco libre más cercano. */

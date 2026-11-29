@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=16
+VERSION=17
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -237,6 +237,38 @@ diag() {
   mv "$D/diag.tmp" "$D/diag.txt"; own "$D/diag.txt"
 }
 
+# Ruta de FPS reales de la pantalla superior (Display 0) en Snapdragon / DRM MSM
+FPS_NODE=""
+for p in /sys/class/drm/sde-crtc-0/measured_fps /sys/devices/platform/soc/*/drm/card0/sde-crtc-0/measured_fps /sys/devices/virtual/graphics/fb0/measured_fps; do
+  [ -r "$p" ] && { FPS_NODE="$p"; break; }
+done
+
+read_fps() {
+  if [ -n "$FPS_NODE" ] && [ -r "$FPS_NODE" ]; then
+    raw=$(cat "$FPS_NODE" 2>/dev/null)
+    v=$(echo "$raw" | awk '
+      /fps:/ { for (i=1;i<=NF;i++) if ($i=="fps:") { print $(i+1); exit } }
+      /^[0-9]+(\.[0-9]+)?$/ { print $1; exit }
+    ')
+    case "$v" in ''|*[!0-9.]*) ;; *) echo "$v"; return;; esac
+  fi
+  # Respaldo: SurfaceFlinger latency de la capa activa superior
+  layer=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -E "SurfaceView|BLAST" | grep -v "IDS panel" | tail -n 1)
+  [ -n "$layer" ] || return
+  dumpsys SurfaceFlinger --latency "$layer" 2>/dev/null | awk '
+    NR == 1 { next }
+    NF >= 2 && $2 > 0 && $2 < 9000000000000000000 { ts[++n] = $2 }
+    END {
+      if (n < 2) exit
+      last = ts[n]; cnt = 0; first = last
+      for (i = n; i >= 1; i--) {
+        if (last - ts[i] <= 1000000000) { cnt++; first = ts[i] } else break
+      }
+      dt = (last - first) / 1000000000.0
+      if (cnt >= 2 && dt > 0.08) printf "%.1f\n", (cnt - 1) / dt
+    }'
+}
+
 soc_temp() {
   sum=0; n=0
   for f in $ZONES; do
@@ -252,6 +284,7 @@ telemetry() {
   {
     echo "v=$VERSION"
     echo "t=$(date +%s)"
+    echo "fps=$(read_fps)"
     echo "soc=$(soc_temp)"
     for p in 0 3 7; do
       c=/sys/devices/system/cpu/cpufreq/policy$p

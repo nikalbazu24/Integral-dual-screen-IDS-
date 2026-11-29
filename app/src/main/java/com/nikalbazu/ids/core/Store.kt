@@ -85,6 +85,7 @@ data class Nav(
     val sec: String = "inicio",
     val ctTab: String = "perf",
     val hwTab: String = "led",
+    val conTab: String = "led",
     val selectedGame: String? = null,
     val ledSide: String = "l",
     val editingNotes: Boolean = false,
@@ -94,6 +95,8 @@ data class LogEntry(val time: String, val text: String, val tag: String)
 
 /** Datos en vivo de la consola. */
 data class Tele(
+    val fps: Float? = null,
+    val fpsHistory: List<Float> = emptyList(),
     val socC: Float? = null,
     val batteryC: Float? = null,
     val batteryPct: Int = 0,
@@ -168,6 +171,9 @@ object Store {
     val learningKey = MutableStateFlow(false)
     val foreground = MutableStateFlow<String?>(null)
     val timerEndsAt = MutableStateFlow(0L)
+    val swRunning = MutableStateFlow(false)
+    val swStartedAt = MutableStateFlow(0L)
+    val swAccumMs = MutableStateFlow(0L)
     val message = MutableStateFlow<String?>(null)
     /** Botón de AYN que se está aprendiendo ahora mismo (null = ninguno). */
     val learningSetting = MutableStateFlow<String?>(null)
@@ -195,6 +201,14 @@ object Store {
                     size = if (st.size == "Pequeña") "Compacta" else st.size,
                 )
                 if (st.stockPackages.size != decode(o).stockPackages.size) needsThaw = true
+            }
+            if (!o.has("migr3")) {
+                // Si el usuario mantenía el diseño por defecto viejo (con brillo/volumen verticales), migra al nuevo layout minimalista con FPS
+                val oldDefault = listOf(
+                    Tile("brillo", 0, 0, 1, 5), Tile("temp", 1, 0, 4, 3), Tile("consola", 5, 0, 6, 3), Tile("volumen", 11, 0, 1, 5),
+                    Tile("accesos", 1, 3, 10, 1), Tile("ct", 1, 4, 10, 1), Tile("stats", 0, 5, 12, 1),
+                )
+                if (st.layout == oldDefault) st = st.copy(layout = Grid.DEFAULT)
             }
             settings.value = st
         }
@@ -239,7 +253,7 @@ object Store {
         put("techNumbers", s.techNumbers); put("layout", JSONArray().also { a -> s.layout.forEach { t -> a.put(JSONObject().put("id", t.id).put("x", t.x).put("y", t.y).put("w", t.w).put("h", t.h)) } }); put("widgets", JSONArray(s.widgets.toList()))
         put("mode", s.mode); put("hz", s.hz); put("perf", s.perf); put("fan2", s.fan); put("brightLinked", s.brightLinked)
         put("stockMode", s.stockMode); put("openOnBoot", s.openOnBoot); put("stockComponents", JSONArray(s.stockComponents))
-        put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("migr2", true); put("ct", s.ct)
+        put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("migr2", true); put("migr3", true); put("ct", s.ct)
         put("caps", JSONObject(s.caps as Map<*, *>)); put("ctOwner2", s.ctOwner); put("autoTune", s.autoTune)
         put("automation", JSONArray(s.automation.toList())); put("toggles", JSONArray(s.toggles.toList()))
         put("ledL", s.ledL); put("ledR", s.ledR); put("ledSame", s.ledSame); put("effect", s.effect)

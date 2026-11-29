@@ -29,7 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -50,12 +55,13 @@ import com.nikalbazu.ids.core.Store
 import com.nikalbazu.ids.core.Tile
 import com.nikalbazu.ids.priv.Device
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private val GAP = 10.dp
 
-/** Estado del arrastre: se lee solo al dibujar (no recompone todo el Inicio en cada movimiento del dedo). */
+/** Estado del arrastre: se lee solo al dibujar (no recompone todo el Panel en cada movimiento del dedo). */
 private class DragState {
     var id by mutableStateOf<String?>(null)
     var resize by mutableStateOf(false)
@@ -66,7 +72,7 @@ private class DragState {
     var preview by mutableStateOf<List<Tile>?>(null)
 }
 
-/** Inicio hecho de tarjetas personalizables con altura cómoda garantizada y scroll suave. */
+/** Panel principal hecho de tarjetas 100 % editables (mover, cambiar tamaño, girar, quitar y agregar) con adaptación automática. */
 @Composable
 fun TileBoard(onPop: (String) -> Unit) {
     val t = LocalTok.current
@@ -79,7 +85,7 @@ fun TileBoard(onPop: (String) -> Unit) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val gapPx = with(dens) { GAP.toPx() }
-        val minRowPx = with(dens) { 104.dp.toPx() }
+        val minRowPx = with(dens) { 96.dp.toPx() }
         val cw = (constraints.maxWidth - gapPx * (G.COLS - 1)) / G.COLS
         val fitCh = (constraints.maxHeight - gapPx * (G.ROWS - 1)) / G.ROWS
         val ch = maxOf(fitCh, minRowPx)
@@ -99,8 +105,8 @@ fun TileBoard(onPop: (String) -> Unit) {
                     val p = pxOf(ghost); val z = sizeOf(ghost)
                     val ok = drag.preview != null
                     Box(Modifier.offset { p }.size(with(dens) { z.width.toDp() }, with(dens) { z.height.toDp() })
-                        .border(2.dp, if (ok) t.tx.copy(alpha = 0.6f) else t.v[0], RoundedCornerShape(24.dp))
-                        .background((if (ok) t.tx else t.v[0]).copy(alpha = 0.07f), RoundedCornerShape(24.dp)))
+                        .border(2.dp, if (ok) t.tx.copy(alpha = 0.6f) else t.v[0], RoundedCornerShape(22.dp))
+                        .background((if (ok) t.tx else t.v[0]).copy(alpha = 0.07f), RoundedCornerShape(22.dp)))
                 }
 
                 val tiles = drag.preview ?: s.layout
@@ -177,8 +183,10 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
     val dragMod = Modifier.pointerInput(editing) {
         if (editing) detectDragGestures(onDragStart = { start(false) }, onDragEnd = { end() }, onDragCancel = { end() }) { c, d -> c.consume(); moveBy(d.x, d.y) }
     }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(22.dp)
     val tele by Store.tele.collectAsState()
+    val tempAccent = if (tile.id == "temp") tempColor(tele.socC ?: 0f) else null
+
     Box(
         Modifier
             .layout { m, _ ->
@@ -192,8 +200,8 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
                 val k = if (isDragged && !drag.resize) 1.03f else 1f
                 scaleX = k; scaleY = k
             }
-            .card(t, null, 24.dp)
-            .then(if (tile.id == "temp") Modifier.background(tempColor(tele.socC ?: 0f).copy(alpha = 0.08f), shape) else Modifier)
+            .card(t, null, 22.dp)
+            .then(if (tempAccent != null) Modifier.background(tempAccent.copy(alpha = 0.08f), shape).border(1.dp, tempAccent.copy(alpha = 0.36f), shape) else Modifier)
             .border(if (editing) 1.5.dp else 0.dp, if (editing) col.copy(alpha = if (isDragged) 1f else 0.55f) else Color.Transparent, shape)
             .clip(shape),
     ) {
@@ -232,8 +240,8 @@ private fun TrayPanel(layout: List<Tile>) {
             T("Agregar tarjeta", 24.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f))
             Pill("✕", false, Modifier.width(46.dp), 44.dp, 18.sp) { Store.tray.value = false }
         }
-        if (free.isEmpty()) T("Ya están todas las tarjetas en el Inicio.", 16.sp, FontWeight.SemiBold, t.mu)
-        else T("Toca una para colocarla en el primer hueco libre.", 14.5.sp, FontWeight.Medium, t.mu)
+        if (free.isEmpty()) T("Ya están todas las tarjetas en el Panel.", 16.sp, FontWeight.SemiBold, t.mu)
+        else T("Toca una para colocarla en el primer hueco libre. Luego muévela o ajusta su tamaño.", 14.5.sp, FontWeight.Medium, t.mu)
         val list = free.entries.toList()
         Grid(3, list.size, 10.dp) { i ->
             val (id, info) = list[i]
@@ -255,11 +263,11 @@ private fun TrayPanel(layout: List<Tile>) {
 }
 
 // ------------------------------------------------------------------
-// Contenido limpio y proporcionado: nada se corta en ningún tamaño.
+// Contenido adaptable a cualquier tamaño elegido por el usuario.
 // ------------------------------------------------------------------
 
 private data class Row2(val k: String, val v: String)
-private data class AccItem(val key: String, val label: String, val ico: String, val hint: String, val col: Int)
+private data class AccItem(val key: String, val label: String, val ico: String, val col: Int)
 
 @Composable
 private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color, onPop: (String) -> Unit) {
@@ -267,44 +275,70 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
     val s by Store.settings.collectAsState()
     val tele by Store.tele.collectAsState()
     val info = G.INFO[id] ?: return
-    val narrowSlider = (id == "brillo" || id == "volumen") && W0 < 120.dp
-    val strip = H0 < 140.dp
-    val padH = if (narrowSlider) 8.dp else if (strip) 16.dp else 18.dp
-    val padV = if (narrowSlider) 10.dp else if (strip) 10.dp else 14.dp
-    val headerH = if (narrowSlider) 28.dp else if (id == "reloj") 0.dp else 24.dp
+
+    // Modo compacto sin encabezado para sliders horizontales (Brillo / Volumen), FPS y Accesos en franja de 1 fila
+    val isSlider = id == "brillo" || id == "volumen"
+    val verticalSlider = isSlider && H0 > W0 * 1.15f
+    val compactStrip = H0 < 125.dp && id in setOf("brillo", "volumen", "fps", "accesos", "stats")
+    val nav = { sec: String, tab: String? ->
+        if (!editing) Store.nav {
+            when (sec) {
+                "perf" -> it.copy(sec = "perf", ctTab = tab ?: it.ctTab)
+                "consola" -> it.copy(sec = "consola", conTab = tab ?: it.conTab)
+                else -> it.copy(sec = sec)
+            }
+        }
+    }
+
+    if (isSlider && !verticalSlider && H0 < 145.dp) {
+        // Slider horizontal cómodo para pulgar (Brillo / Volumen) + botón de detalle por pantalla/canal
+        HorizontalSliderTile(id, col, editing, onPop)
+        return
+    }
+
+    val narrowVertical = verticalSlider && W0 < 120.dp
+    val padH = if (narrowVertical) 8.dp else if (compactStrip) 14.dp else 16.dp
+    val padV = if (narrowVertical) 10.dp else if (compactStrip) 10.dp else 13.dp
+    val showHeader = !compactStrip && id != "reloj"
+    val headerH = if (narrowVertical) 26.dp else if (showHeader) 24.dp else 0.dp
     val W = (W0 - padH * 2).coerceAtLeast(24.dp)
     val H = (H0 - padV * 2 - headerH - if (headerH > 0.dp) 8.dp else 0.dp).coerceAtLeast(24.dp)
-    val nav = { sec: String, hw: String? -> if (!editing) Store.nav { if (hw != null) it.copy(sec = sec, hwTab = hw) else it.copy(sec = sec) } }
 
     Column(Modifier.fillMaxSize().padding(horizontal = padH, vertical = padV), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (narrowSlider) {
-            // Ícono limpio en vez de texto cortado ("B." / "V..") — toca para abrir ajuste por pantalla/canal
-            Box(
-                Modifier.fillMaxWidth().height(28.dp).tap { if (!editing) onPop(id) },
-                contentAlignment = Alignment.Center,
-            ) {
+        if (narrowVertical) {
+            Box(Modifier.fillMaxWidth().height(26.dp).tap { if (!editing) onPop(id) }, contentAlignment = Alignment.Center) {
                 Icon(if (id == "brillo") Ico.SUN else Ico.VOL, col, 22.dp, 2.2f)
             }
-        } else {
+        } else if (showHeader || editing) {
             var title = info.name
-            var sub = ""
+            var badge = ""
+            var badgeCol = t.mu
             var headerTap: (() -> Unit)? = null
             when (id) {
+                "temp" -> {
+                    val c = tele.socC ?: 0f
+                    badge = tempState(c)
+                    badgeCol = tempColor(c)
+                }
                 "ct" -> title = "ClusterTune · " + (if (Device.ctLinked(s)) com.nikalbazu.ids.core.ClusterTune.state.collectAsState().value.profile ?: "—" else s.ct)
                 "brillo", "volumen" -> {
-                    sub = if (W0 >= 220.dp) "Por pantalla ›" else ""
+                    badge = if (W0 >= 220.dp) "Por pantalla ›" else ""
                     headerTap = { if (!editing) onPop(id) }
                 }
                 "juego" -> title = Store.foreground.collectAsState().value?.let { Device.label(it) } ?: "Ningún juego abierto"
-                "reloj" -> title = ""
+                "reloj" -> title = if (editing) "Reloj" else ""
             }
-            if (title.isNotEmpty() || editing) Row(
+            if (title.isNotEmpty()) Row(
                 Modifier.height(24.dp).padding(end = if (editing) 38.dp else 0.dp).then(if (headerTap != null) Modifier.tap(headerTap) else Modifier),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(Modifier.size(9.dp).clip(CircleShape).background(col))
-                T(title, if (strip) 15.5.sp else 17.5.sp, FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-                if (sub.isNotEmpty() && !editing) T(sub, 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                Box(Modifier.size(9.dp).clip(CircleShape).background(if (id == "temp") tempColor(tele.socC ?: 0f) else col))
+                T(title, 16.5.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+                if (badge.isNotEmpty() && !editing) {
+                    Box(Modifier.clip(RoundedCornerShape(12.dp)).background(t.track).padding(horizontal = 9.dp, vertical = 2.dp)) {
+                        T(badge, 12.5.sp, FontWeight.Bold, badgeCol, maxLines = 1)
+                    }
+                }
             }
         }
 
@@ -313,36 +347,38 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
                 "temp" -> {
                     val c = tele.socC ?: 0f
                     val fanNow by Store.fanNow.collectAsState()
-                    val fanLabel = if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan
+                    val fanBase = if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan
+                    val fanVal = tele.fanRpm?.let { "$fanBase · $it" } ?: fanBase
                     RingRows(deg(tele.socC), "chip", c / 90f, tempColor(c), listOf(
                         Row2("Batería", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—"),
-                        Row2("Ventilador", fanLabel),
-                        Row2("Máxima", if (tele.maxTodayC > 0) "${tele.maxTodayC.toInt()} °C" else "—"),
-                    ), W, H) { nav("hw", "fan") }
+                        Row2("Ventilador", fanVal),
+                        Row2("Máxima hoy", if (tele.maxTodayC > 0) "${tele.maxTodayC.toInt()} °C" else "—"),
+                    ), W, H) { nav("perf", "fan") }
                 }
                 "consola" -> ConsolaBody(W, H)
+                "fps" -> FpsBody(W, H)
                 "ct" -> CtBody(W, H, editing)
-                "stats" -> StatsBody(W, H)
+                "stats" -> StatsBody(W, H) { nav("perf", "perf") }
                 "brillo" -> {
                     var v by remember { mutableIntStateOf(Device.topBrightness()) }
-                    Slide(v, t.v[4].copy(alpha = 0.45f), H0 > W0 * 1.2f, { v = it }) {
+                    Slide(v, t.v[4].copy(alpha = 0.45f), verticalSlider, { v = it }) {
                         Device.setTopBrightness(v); if (Store.settings.value.brightLinked) Device.setBottomBrightness(v)
                     }
                 }
                 "volumen" -> {
                     var v by remember { mutableIntStateOf(Device.volume()) }
-                    Slide(v, t.v[2].copy(alpha = 0.45f), H0 > W0 * 1.2f, { if (it != v) { v = it; Device.setVolume(it) } }) {}
+                    Slide(v, t.v[2].copy(alpha = 0.45f), verticalSlider, { if (it != v) { v = it; Device.setVolume(it) } }) {}
                 }
                 "accesos" -> AccessBody(W, H)
                 "luces" -> RingRows("${s.ledBright}%", "brillo", s.ledBright / 100f, Color(if (s.effect == "Apagadas") 0xFF55535C else s.ledL),
-                    listOf(Row2("Efecto", s.effect), Row2("Color", if (s.ledSame) "Iguales" else "Distinto")), W, H) { nav("hw", "led") }
+                    listOf(Row2("Efecto", s.effect), Row2("Color", if (s.ledSame) "Iguales" else "Distinto")), W, H) { nav("consola", "led") }
                 "fan" -> {
                     val fanNow by Store.fanNow.collectAsState()
                     RingRows(tele.fanRpm?.toString() ?: "—", "rpm", (tele.fanRpm ?: 0) / 6000f, col,
-                        listOf(Row2("Modo", if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan), Row2("Chip", deg(tele.socC))), W, H) { nav("hw", "fan") }
+                        listOf(Row2("Modo", if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan), Row2("Chip", deg(tele.socC))), W, H) { nav("perf", "fan") }
                 }
                 "bateria" -> RingRows("${tele.batteryPct}%", if (tele.charging) "cargando" else "batería", tele.batteryPct / 100f, if (tele.batteryPct <= 20) t.v[0] else t.v[1],
-                    listOf(Row2("Quedan", tele.minutesLeft?.let { "${it / 60}h ${it % 60}m" } ?: "—"), Row2("Temp.", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—")), W, H) { nav("hw", "bat") }
+                    listOf(Row2("Quedan", tele.minutesLeft?.let { "${it / 60}h ${it % 60}m" } ?: "—"), Row2("Temp.", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—")), W, H) { nav("perf", "bat") }
                 "reloj" -> {
                     var now by remember { mutableStateOf(java.util.Date()) }
                     LaunchedEffect(Unit) { while (true) { now = java.util.Date(); kotlinx.coroutines.delay(10_000) } }
@@ -363,12 +399,155 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
                     val items = listOf("Cerrar juego", "Ajustes del juego")
                     ChipFill(2, W, H, 120.dp) { i, _ ->
                         Pill(items[i], i == 1, Modifier.fillMaxSize(), height = Dp.Unspecified, size = 15.sp) {
-                            if (i == 0) Device.closeGame() else nav("juegos", null)
+                            if (i == 0) Device.closeGame() else nav("consola", "games")
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/** Slider horizontal ancho para pulgar (Brillo / Volumen) con botón de detalle por pantalla/canal. */
+@Composable
+private fun HorizontalSliderTile(id: String, col: Color, editing: Boolean, onPop: (String) -> Unit) {
+    val t = LocalTok.current
+    val isBright = id == "brillo"
+    var v by remember { mutableIntStateOf(if (isBright) Device.topBrightness() else Device.volume()) }
+    val slide by rememberUpdatedState<(Int) -> Unit> { nv ->
+        v = nv
+        if (!isBright) Device.setVolume(nv)
+    }
+    val release by rememberUpdatedState<() -> Unit> {
+        if (isBright) {
+            Device.setTopBrightness(v)
+            if (Store.settings.value.brightLinked) Device.setBottomBrightness(v)
+        }
+    }
+    val barShape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(col.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (isBright) Ico.SUN else Ico.VOL, col, 22.dp, 2.2f)
+        }
+        Box(
+            Modifier.weight(1f).fillMaxHeight().clip(barShape).background(t.track)
+                .border(1.dp, if (t.light) Color(0x1423222B) else Color.White.copy(alpha = 0.06f), barShape)
+                .pointerInput(editing) {
+                    if (!editing) detectHorizontalDragGestures(onDragEnd = { release() }, onDragCancel = { release() }) { c, _ ->
+                        c.consume()
+                        slide(((c.position.x / size.width) * 100).roundToInt().coerceIn(if (isBright) 1 else 0, 100))
+                    }
+                }
+                .pointerInput(editing) {
+                    if (!editing) detectTapGestures { p ->
+                        slide(((p.x / size.width) * 100).roundToInt().coerceIn(if (isBright) 1 else 0, 100))
+                        release()
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((v / 100f).coerceAtLeast(0.05f)).clip(barShape).background(col.copy(alpha = 0.36f)))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(if (isBright) "Brillo" else "Volumen", 15.5.sp, FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                T("$v%", 16.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
+            }
+        }
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(t.track)
+                .border(1.dp, t.line, RoundedCornerShape(14.dp))
+                .tap { if (!editing) onPop(id) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Ico.SLIDERS, t.mu, 19.dp, 2.1f)
+        }
+    }
+}
+
+/** Contador exacto de FPS de la pantalla superior + frametime (ms) + gráfica en vivo adaptable a cualquier tamaño. */
+@Composable
+private fun FpsBody(W: Dp, H: Dp) {
+    val t = LocalTok.current
+    val s by Store.settings.collectAsState()
+    val tele by Store.tele.collectAsState()
+    val fps = tele.fps
+    val fc = fpsColor(fps, t)
+    val fpsTxt = fps?.let { "${it.roundToInt()}" } ?: "—"
+    val msTxt = fps?.takeIf { it > 0f }?.let { String.format(Locale("es"), "%.1f ms", 1000f / it) } ?: "midiendo"
+    val maxScale = if (s.hz.startsWith("120")) 125f else 65f
+    val tall = H >= 130.dp
+    val showGraph = W >= 210.dp
+
+    if (tall) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                T(fpsTxt, 56.sp, FontWeight.Black, fc, num = true, maxLines = 1)
+                Column(Modifier.padding(bottom = 8.dp)) {
+                    T("FPS", 16.sp, FontWeight.ExtraBold, maxLines = 1)
+                    T(msTxt, 13.5.sp, FontWeight.SemiBold, t.mu, num = true, maxLines = 1)
+                }
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.clip(RoundedCornerShape(12.dp)).background(t.track).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    T(s.hz, 13.sp, FontWeight.Bold, t.mu, maxLines = 1)
+                }
+            }
+            if (showGraph) FpsSparkline(tele.fpsHistory, fc, maxScale, Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp))
+        }
+    } else {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(fc))
+                    T("FPS arriba", 12.5.sp, FontWeight.Bold, t.mu, maxLines = 1)
+                }
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    T(fpsTxt, 38.sp, FontWeight.Black, fc, num = true, maxLines = 1)
+                    T(msTxt, 13.sp, FontWeight.Bold, t.mu, Modifier.padding(bottom = 5.dp), num = true, maxLines = 1)
+                }
+            }
+            if (showGraph) Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                FpsSparkline(tele.fpsHistory, fc, maxScale, Modifier.fillMaxWidth().height(42.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    T(if (fps != null && fps >= 55f) "fluido" else if (fps != null) "variable" else "pantalla 0", 11.5.sp, FontWeight.Medium, t.mu, maxLines = 1)
+                    T("tope ${s.hz}", 11.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FpsSparkline(values: List<Float>, color: Color, maxVal: Float, modifier: Modifier) {
+    Canvas(modifier) {
+        val pts = if (values.size >= 2) values else listOf(0f, 0f)
+        val w = size.width
+        val h = size.height
+        if (w <= 2f || h <= 2f) return@Canvas
+        val line = Path()
+        val fill = Path()
+        pts.forEachIndexed { idx, v ->
+            val x = (idx.toFloat() / (pts.size - 1).coerceAtLeast(1)) * w
+            val norm = (v / maxVal).coerceIn(0f, 1f)
+            val y = h - 3f - norm * (h - 6f)
+            if (idx == 0) {
+                line.moveTo(x, y)
+                fill.moveTo(x, h)
+                fill.lineTo(x, y)
+            } else {
+                line.lineTo(x, y)
+                fill.lineTo(x, y)
+            }
+        }
+        fill.lineTo(w, h)
+        fill.close()
+        drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), Color.Transparent)))
+        drawPath(line, color, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -381,36 +560,36 @@ private fun RingRows(value: String, unit: String, fraction: Float, color: Color,
     if (h < 96) {
         ring = minOf(h, 54f); n = minOf(rows.size, floor((h + 4) / 24).toInt().coerceAtLeast(0)); if (w - ring - 14 < 120) n = 0
     } else {
-        val rRow = minOf(h, 156f, w - 14 - 140)
+        val rRow = minOf(h, 156f, w - 14 - 145)
         if (rRow >= 88) { ring = rRow; n = minOf(rows.size, floor((h + 6) / 26).toInt()) }
         else {
-            row = false; ring = minOf(w * 0.72f, 152f, h - 22)
-            n = minOf(rows.size, floor((h - ring - 10) / 26).toInt().coerceAtLeast(0))
-            if (ring > h * 0.62f && rows.isNotEmpty()) {
-                ring = minOf(w * 0.68f, floor(h * 0.56f))
-                n = minOf(rows.size, floor((h - ring - 10) / 26).toInt().coerceAtLeast(0))
+            row = false; ring = minOf(w * 0.68f, 146f, h - 22)
+            n = minOf(rows.size, floor((h - ring - 10) / 25).toInt().coerceAtLeast(0))
+            if (ring > h * 0.58f && rows.isNotEmpty()) {
+                ring = minOf(w * 0.64f, floor(h * 0.54f))
+                n = minOf(rows.size, floor((h - ring - 10) / 25).toInt().coerceAtLeast(0))
             }
         }
     }
     val showRing = ring >= 44
-    val vSize = (ring * 0.28f).coerceIn(16f, 44f).sp
+    val vSize = (ring * 0.28f).coerceIn(16f, 42f).sp
     val ringView = @Composable {
-        if (showRing) Ring(value, if (ring >= 78) unit else "", fraction, color, ring.dp, (ring / 13f).coerceIn(6f, 12.dp.value).dp, vSize, 13.5.sp)
+        if (showRing) Ring(value, if (ring >= 78) unit else "", fraction, color, ring.dp, (ring / 13f).coerceIn(6f, 12f).dp, vSize, 13.sp)
         else T(value, 24.sp, FontWeight.ExtraBold, color, num = true, maxLines = 1)
     }
     val rowsView = @Composable { mod: Modifier ->
-        Column(mod, verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)) {
+        Column(mod, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
             rows.take(n).forEach { r ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(r.k, 14.5.sp, FontWeight.Medium, t.mu, Modifier.weight(1f), maxLines = 1)
-                    T(r.v, 15.sp, FontWeight.Bold, maxLines = 1, align = TextAlign.End)
+                    T(r.k, 14.sp, FontWeight.Medium, t.mu, Modifier.weight(1f), maxLines = 1)
+                    T(r.v, 14.5.sp, FontWeight.Bold, maxLines = 1, align = TextAlign.End)
                 }
             }
         }
     }
     if (row) Row(Modifier.fillMaxSize().tap(onTap), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
         ringView(); if (n > 0) rowsView(Modifier.weight(1f))
-    } else Column(Modifier.fillMaxSize().tap(onTap), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
+    } else Column(Modifier.fillMaxSize().tap(onTap), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
         ringView(); if (n > 0) rowsView(Modifier.fillMaxWidth())
     }
 }
@@ -440,43 +619,71 @@ private fun ChipFill(n: Int, W: Dp, H: Dp, minW: Dp, prefer: List<Pair<Int, Int>
     }
 }
 
-/** Controles rápidos de Consola: etiqueta arriba + píldoras a ancho completo para máxima legibilidad. */
+/** Controles directos de Consola: Rendimiento, Ventilador y Pantallas + toggle rápido 60/120 Hz. */
 @Composable
 private fun ConsolaBody(W: Dp, H: Dp) {
     val t = LocalTok.current
     val s by Store.settings.collectAsState()
-    val all = listOf(
-        Triple("Pantallas", listOf("Dos", "Arriba", "Abajo"), s.mode) to { o: String -> Device.setScreens(o) },
-        Triple("Refresco", listOf("60 Hz", "120 Hz"), s.hz) to { o: String -> Device.setHz(o) },
-        Triple("Rendimiento", listOf("Ahorro", "Equilibrado", "Rendimiento"), s.perf) to { o: String -> Device.setPerf(o) },
-        Triple("Ventilador", listOf("Silencio", "Inteligente", "Máx"), s.fan) to { o: String -> Device.setFan(o) },
-    )
-    val stacked = H.value >= 230f
-    if (stacked) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            all.forEach { (row, pick) ->
-                val (name, opts, cur) = row
-                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    T(name, 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        opts.forEach { o ->
-                            Pill(o, o == cur, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.5.sp) { pick(o) }
-                        }
+    val ctLabel = if (Device.ctLinked(s)) com.nikalbazu.ids.core.ClusterTune.state.collectAsState().value.profile ?: "ClusterTune" else s.ct
+
+    if (H.value >= 200f) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 1. Rendimiento + perfil ClusterTune
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    T("Rendimiento", 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                    T("ClusterTune · $ctLabel", 13.sp, FontWeight.Bold, t.tx, maxLines = 1)
+                }
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("Ahorro", "Equilibrado", "Rendimiento").forEach { o ->
+                        Pill(o, s.perf == o, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.5.sp) { Device.setPerf(o) }
+                    }
+                }
+            }
+            // 2. Ventilador
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                T("Ventilador", 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("Silencio", "Inteligente", "Máx").forEach { o ->
+                        Pill(o, s.fan == o, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.5.sp) { Device.setFan(o) }
+                    }
+                }
+            }
+            // 3. Pantallas + botón rápido 60/120 Hz
+            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                T("Pantallas y refresco", 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf("Dos", "Arriba", "Abajo").forEach { o ->
+                        Pill(o, s.mode == o, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.sp) { Device.setScreens(o) }
+                    }
+                    val hzShape = RoundedCornerShape(18.dp)
+                    Box(
+                        Modifier.fillMaxHeight().clip(hzShape).background(t.v[2].copy(alpha = 0.16f))
+                            .border(1.dp, t.v[2].copy(alpha = 0.45f), hzShape)
+                            .tap { Device.setHz(if (s.hz.startsWith("120")) "60 Hz" else "120 Hz") }
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        T(s.hz, 14.sp, FontWeight.ExtraBold, t.v[2], maxLines = 1)
                     }
                 }
             }
         }
     } else {
+        val all = listOf(
+            Triple("Rendimiento", listOf("Ahorro", "Equilibrado", "Rendimiento"), s.perf) to { o: String -> Device.setPerf(o) },
+            Triple("Ventilador", listOf("Silencio", "Inteligente", "Máx"), s.fan) to { o: String -> Device.setFan(o) },
+            Triple("Pantallas", listOf("Dos", "Arriba", "Abajo"), s.mode) to { o: String -> Device.setScreens(o) },
+            Triple("Refresco", listOf("60 Hz", "120 Hz"), s.hz) to { o: String -> Device.setHz(o) },
+        )
         val n = ((H.value + 6) / 48).toInt().coerceIn(1, 4)
-        val label = W.value >= 100 + 3 * 88
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             all.take(n).forEach { (row, pick) ->
                 val (name, opts, cur) = row
-                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (label) T(name, 14.sp, FontWeight.SemiBold, t.mu, Modifier.width(96.dp), maxLines = 1)
-                    val fit = (W.value - (if (label) 104 else 0)) / opts.size >= 82
+                Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val fit = W.value / opts.size >= 82
                     if (fit) opts.forEach { o -> Pill(o, o == cur, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.sp) { pick(o) } }
-                    else Pill((if (label) "" else "$name: ") + cur, true, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.5.sp) {
+                    else Pill("$name: $cur", true, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, 14.sp) {
                         pick(opts[(opts.indexOf(cur) + 1) % opts.size])
                     }
                 }
@@ -509,7 +716,7 @@ private fun CtBody(W: Dp, H: Dp, editing: Boolean) {
     val chipH = if (H.value >= 140) 48f else 0f
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            RingRows(ghz(p), "GHz · CPU", p / 3187200f, t.v[3], rows, W, (H.value - chipH).dp) { if (!editing) { if (linked) Device.openClusterTune() else Store.nav { it.copy(sec = "ct") } } }
+            RingRows(ghz(p), "GHz · CPU", p / 3187200f, t.v[3], rows, W, (H.value - chipH).dp) { if (!editing) { if (linked) Device.openClusterTune() else Store.nav { it.copy(sec = "perf", ctTab = "perf") } } }
         }
         if (chipH > 0) Box(Modifier.fillMaxWidth().height(42.dp)) {
             ChipFill(names.size, W, 42.dp, 92.dp, prefer = listOf(names.size to 1, 2 to 1, 1 to 1)) { i, _ ->
@@ -520,24 +727,26 @@ private fun CtBody(W: Dp, H: Dp, editing: Boolean) {
 }
 
 @Composable
-private fun StatsBody(W: Dp, H: Dp) {
+private fun StatsBody(W: Dp, H: Dp, onTap: () -> Unit) {
     val t = LocalTok.current
     val tele by Store.tele.collectAsState()
     val list = stats(tele)
-    val cols = ((W.value + 10) / 145).toInt().coerceAtLeast(1)
-    val rows = ((H.value + 10) / 56).toInt().coerceAtLeast(1)
-    val n = minOf(4, cols * rows); val c = minOf(cols, n); val r = (n + c - 1) / c
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-        for (ri in 0 until r) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val twoByTwo = W.value < 540f && H.value >= 64f
+    val c = if (twoByTwo) 2 else ((W.value + 10) / 145).toInt().coerceIn(1, 4)
+    val r = if (twoByTwo) 2 else ((H.value + 10) / 54).toInt().coerceIn(1, 4)
+    val n = minOf(4, c * r)
+    val ringSize = if (twoByTwo) 34.dp else 46.dp
+    Column(Modifier.fillMaxSize().tap(onTap), verticalArrangement = Arrangement.spacedBy(if (twoByTwo) 6.dp else 8.dp, Alignment.CenterVertically)) {
+        for (ri in 0 until (n + c - 1) / c) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (ci in 0 until c) {
                 val i = ri * c + ci
                 Box(Modifier.weight(1f)) {
-                    if (i < n) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (i < n) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         val st = list[i]
-                        Ring("", "", st.fraction, t.v[st.color], 46.dp, 6.dp, track = t.track)
+                        Ring("", "", st.fraction, t.v[st.color], ringSize, if (twoByTwo) 5.dp else 6.dp, track = t.track)
                         Column {
-                            T(st.label, 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
-                            T("${st.value} ${st.unit}", 18.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
+                            T(st.label, if (twoByTwo) 12.sp else 13.5.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+                            T("${st.value} ${st.unit}", if (twoByTwo) 15.5.sp else 18.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
                         }
                     }
                 }
@@ -550,48 +759,33 @@ private fun StatsBody(W: Dp, H: Dp) {
 private fun AccessBody(W: Dp, H: Dp) {
     val t = LocalTok.current
     val states by Device.states.collectAsState()
-    val cleaned by Device.cleaned.collectAsState()
     LaunchedEffect(Unit) { Device.refreshStates() }
-    // (clave real de Device, título corto legible, ícono, subtítulo, color)
     val items = listOf(
-        AccItem("Direct power supply", "Carga directa", Ico.POWER, "Usa el cargador", 4),
-        AccItem("Force landscape", "Horizontal", Ico.LAND, "Siempre acostada", 2),
-        AccItem("Auto lock", "Auto lock", Ico.AIM, "Modo foco", 0),
-        AccItem("Clean memory", "Limpiar RAM", Ico.RAM, "Libera memoria", 1),
+        AccItem("Direct power supply", "Carga directa", Ico.POWER, 4),
+        AccItem("Force landscape", "Horizontal", Ico.LAND, 2),
+        AccItem("Captura", "Captura", Ico.SHOT, 3),
+        AccItem("Clean memory", "Limpiar RAM", Ico.RAM, 1),
     )
-    ChipFill(items.size, W, H, 118.dp) { i, cellH ->
+    ChipFill(items.size, W, H, 120.dp) { i, cellH ->
         val it = items[i]
         val c = t.v[it.col % t.v.size]
-        val action = it.key == "Clean memory"
+        val action = it.key == "Clean memory" || it.key == "Captura"
         val on = !action && (states[it.key] ?: false)
-        val needsLearn = it.key in Device.STOCK_BUTTONS && it.key !in com.nikalbazu.ids.core.Community.all()
-        val hint = when {
-            action -> cleaned.ifBlank { it.hint }
-            needsLearn -> "Aprender arriba"
-            on -> "Activado"
-            else -> it.hint
-        }
-        val shape = RoundedCornerShape(18.dp)
-        val big = cellH > 86.dp
+        val shape = RoundedCornerShape(16.dp)
         Row(
             Modifier.fillMaxSize().clip(shape).background(if (on) t.sel else t.track)
                 .border(1.dp, if (on) Color.Transparent else Color.White.copy(alpha = 0.06f), shape)
-                .tap { Device.toggle(it.key) }.padding(horizontal = if (big) 16.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .tap { Device.toggle(it.key) }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
         ) {
-            val ic = if (big) 46.dp else 34.dp
-            Box(Modifier.size(ic).clip(CircleShape).background(if (on) Color.Black.copy(alpha = 0.12f) else c.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                Icon(it.ico, if (on) t.selTx else c, ic * 0.56f)
-            }
-            Column(Modifier.weight(1f)) {
-                T(it.label, if (big) 17.sp else 14.5.sp, FontWeight.Bold, if (on) t.selTx else t.tx, maxLines = 1)
-                if (cellH > 46.dp) T(hint, if (big) 13.5.sp else 12.sp, FontWeight.Medium, if (on) t.selTx.copy(alpha = 0.72f) else t.mu, maxLines = 1)
-            }
+            Icon(it.ico, if (on) t.selTx else c, if (cellH > 72.dp) 22.dp else 19.dp, 2.2f)
+            T(it.label, if (cellH > 72.dp) 16.sp else 14.5.sp, FontWeight.Bold, if (on) t.selTx else t.tx, maxLines = 1)
         }
     }
 }
 
-/** Barra que se desliza: vertical si la tarjeta es alta, horizontal si es ancha. */
+/** Barra deslizable adaptable (vertical si la tarjeta es alta, horizontal si es ancha). */
 @Composable
 private fun Slide(value: Int, fill: Color, vertical: Boolean, onSlide: (Int) -> Unit, onRelease: () -> Unit) {
     val t = LocalTok.current

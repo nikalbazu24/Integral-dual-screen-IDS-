@@ -17,7 +17,7 @@ object Helper {
     private lateinit var ctx: Context
     private var lastLaunch = 0L
     var method: String = "ninguno"; private set
-    private const val VERSION = "16"
+    private const val VERSION = "17"
     private var lastKeyMtime = 0L
     private var lastKeyCached: Pair<String, String>? = null
     /** Todo lo que toca archivos va en segundo plano para que el panel nunca se trabe. */

@@ -53,10 +53,18 @@ fun tempColor(c: Float): Color = when {
 
 fun tempState(c: Float): String = when {
     c <= 0f -> "Leyendo…"
-    c < 35f -> "Fría · bajo 35 °C"
-    c < 55f -> "Normal · 35 a 55 °C"
-    c < 70f -> "Caliente · 55 a 70 °C"
-    else -> "Muy caliente · sobre 70 °C"
+    c < 35f -> "Fría"
+    c < 55f -> "Normal"
+    c < 70f -> "Caliente"
+    else -> "Muy caliente"
+}
+
+/** Color de estabilidad de FPS: verde fluido, ámbar medio, coral bajo. */
+fun fpsColor(fps: Float?, t: Tok): Color = when {
+    fps == null || fps <= 0f -> t.mu
+    fps >= 55f -> t.v[1]
+    fps >= 40f -> t.v[4]
+    else -> t.v[0]
 }
 
 @Composable
