@@ -210,21 +210,22 @@ private fun TileBox(tile: Tile, pos: IntOffset, size: IntSize, editing: Boolean,
         }
         if (editing) {
             Box(Modifier.matchParentSize().then(dragMod))
-            Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(34.dp).clip(CircleShape).background(t.v[0])
+            Box(Modifier.align(Alignment.TopEnd).padding(8.dp).size(44.dp).clip(CircleShape).background(t.v[0])
                 .tap { Store.update { st -> st.copy(layout = st.layout.filter { it.id != tile.id }) }; Store.toast(info.name + " quitada") },
-                contentAlignment = Alignment.Center) { T("−", 20.sp, FontWeight.ExtraBold, Color.Black) }
+                contentAlignment = Alignment.Center) { T("−", 24.sp, FontWeight.ExtraBold, Color.Black) }
             val canRotate = tile.w != tile.h && tile.h >= info.minW && tile.w >= info.minH
-            if (canRotate) Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(38.dp).clip(CircleShape).background(t.track)
-                .border(1.dp, t.tx.copy(alpha = 0.2f), CircleShape)
+            if (canRotate) Box(Modifier.align(Alignment.BottomStart).padding(6.dp).size(48.dp).clip(CircleShape).background(t.track)
+                .border(1.5.dp, t.tx.copy(alpha = 0.28f), CircleShape)
                 .tap {
                     val r = tile.copy(w = tile.h, h = tile.w).let { it.copy(x = it.x.coerceAtMost(G.COLS - it.w), y = it.y.coerceAtMost(G.ROWS - it.h)) }
                     val p = G.fit(Store.settings.value.layout.map { if (it.id == tile.id) r else it }, tile.id)
                     if (p != null) Store.update { it.copy(layout = p) } else Store.toast("No hay espacio para girarla aquí")
-                }, contentAlignment = Alignment.Center) { Icon(Ico.ROTATE, t.tx, 19.dp) }
-            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(38.dp).clip(CircleShape).background(t.tx)
+                }, contentAlignment = Alignment.Center) { Icon(Ico.ROTATE, t.tx, 23.dp, 2.3f) }
+            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(54.dp).clip(CircleShape).background(t.tx)
+                .border(2.dp, t.bg.copy(alpha = 0.25f), CircleShape)
                 .pointerInput(Unit) {
                     detectDragGestures(onDragStart = { start(true) }, onDragEnd = { end() }, onDragCancel = { end() }) { c, d -> c.consume(); moveBy(d.x, d.y) }
-                }, contentAlignment = Alignment.Center) { Icon(Ico.RESIZE, t.bg, 19.dp) }
+                }, contentAlignment = Alignment.Center) { Icon(Ico.RESIZE, t.bg, 26.dp, 2.4f) }
         }
     }
 }
