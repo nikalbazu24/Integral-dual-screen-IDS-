@@ -34,7 +34,7 @@ object Device {
     }
 
     // ---- Ventilador inteligente: sube solo cuando el chip se calienta ----
-    // Nivel 0 = Silencio (bajo 55 °C), 1 = Auto (55–70 °C), 2 = Máx (sobre 70 °C).
+    // Umbrales según la consola (freno del chip, ~95 °C): Silencio bajo freno−35, Auto hasta freno−20, Máx sobre eso.
     // Sube al instante; baja solo si se enfrió 4 °C bajo el umbral durante 20 s (para que no "bombee").
     private val SMART = listOf("Silencio" to 1, "Auto" to 4, "Máx" to 5)
     private var smartLevel = -1
@@ -42,12 +42,14 @@ object Device {
 
     fun smartTick(c: Float?) {
         if (Store.settings.value.fan != "Inteligente" || c == null || c <= 0f) return
-        val want = when { c >= 70f -> 2; c >= 55f -> 1; else -> 0 }
+        val th = com.nikalbazu.ids.ui.throttleC()
+        val hi = th - 20f; val mid = th - 35f
+        val want = when { c >= hi -> 2; c >= mid -> 1; else -> 0 }
         val now = System.currentTimeMillis()
         val next = when {
             smartLevel < 0 || want > smartLevel -> { coolSince = 0L; want }
             want < smartLevel -> {
-                val limit = if (smartLevel == 2) 66f else 51f
+                val limit = if (smartLevel == 2) hi - 4f else mid - 4f
                 if (c > limit) { coolSince = 0L; smartLevel }
                 else { if (coolSince == 0L) coolSince = now; if (now - coolSince >= 20_000) { coolSince = 0L; smartLevel - 1 } else smartLevel }
             }
@@ -128,16 +130,57 @@ object Device {
 
     private fun bottomBacklight(): String? { val bl = Store.tele.value.backlights; return bl.getOrNull(1) ?: bl.firstOrNull() }
 
-    fun volume(stream: Int = AudioManager.STREAM_MUSIC): Int = runCatching {
+    // ---- Volumen ----
+    // La Thor tiene DOS controles de volumen: el normal de Android (multimedia) y uno propio de AYN
+    // ("secondary_screen_volume_level", 0–15; otro aparte cuando hay audífonos). Lo que se escucha depende de
+    // AMBOS: con multimedia al 100 % y el de AYN bajo, casi no suena. Por eso la barra "Volumen" mueve los dos juntos
+    // (igual que la barra dual de la app base) y muestra el más bajo de los dos, que es lo que de verdad se oye.
+    private fun headphones(): Boolean = runCatching {
+        ctx.getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type in setOf(android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET, 26 /* BLE_HEADSET */)
+        }
+    }.getOrDefault(false)
+
+    private fun ampKey() = if (headphones()) "secondary_screen_volume_level_for_headphones" else "secondary_screen_volume_level"
+
+    /** Volumen propio de AYN, 0–100. */
+    fun ampVolume(): Int = runCatching {
+        val r = ctx.contentResolver
+        val lv = SysSettings.System.getString(r, ampKey())?.toFloatOrNull()
+            ?: SysSettings.System.getString(r, "secondary_screen_volume_level")?.toFloatOrNull() ?: 15f
+        (lv.coerceIn(0f, 15f) * 100 / 15).toInt()
+    }.getOrDefault(100)
+
+    private var lastAmp = -1
+    fun setAmpVolume(pct: Int) {
+        val lv = (pct.coerceIn(0, 100) * 15 + 50) / 100
+        if (lv == lastAmp) return
+        lastAmp = lv
+        val cmd = "settings put system ${ampKey()} $lv"
+        if (!PServer.oneway(cmd)) Helper.send("put system ${ampKey()} $lv")
+    }
+
+    /** Volumen de un canal de Android (multimedia, avisos, sistema), 0–100. */
+    fun streamVolume(stream: Int): Int = runCatching {
         val am = ctx.getSystemService(AudioManager::class.java)
         val max = am.getStreamMaxVolume(stream).coerceAtLeast(1)
         am.getStreamVolume(stream) * 100 / max
     }.getOrDefault(50)
 
-    fun setVolume(pct: Int, stream: Int = AudioManager.STREAM_MUSIC) = runCatching {
+    fun setStreamVolume(pct: Int, stream: Int) = runCatching {
         val am = ctx.getSystemService(AudioManager::class.java)
         val max = am.getStreamMaxVolume(stream)
         am.setStreamVolume(stream, (pct.coerceIn(0, 100) * max + 50) / 100, 0)
+    }
+
+    /** Volumen general (lo que se oye): el menor entre multimedia y el de AYN. */
+    fun volume(): Int = minOf(streamVolume(AudioManager.STREAM_MUSIC), ampVolume())
+
+    /** Sube o baja multimedia y el de AYN juntos. */
+    fun setVolume(pct: Int) {
+        setStreamVolume(pct, AudioManager.STREAM_MUSIC)
+        setAmpVolume(pct)
     }
 
     // ---- Modos de pantalla ----

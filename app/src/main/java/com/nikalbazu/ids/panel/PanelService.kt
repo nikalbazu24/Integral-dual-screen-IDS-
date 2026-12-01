@@ -286,7 +286,9 @@ class PanelService : Service() {
         fun i(k: String) = m[k]?.toIntOrNull()
         fun l(k: String) = m[k]?.toLongOrNull()
         fun fl(k: String) = m[k]?.toFloatOrNull()
-        val soc = i("soc")?.takeIf { it > 0 }?.let { if (it > 1000) it / 1000f else it.toFloat() }
+        // Chip: el núcleo más caliente según el sistema térmico de la Thor (si no está, el promedio de sensores de antes)
+        fun c(k: String) = fl(k)?.takeIf { it in 1f..150f }
+        val soc = c("th_cpu") ?: i("soc")?.takeIf { it > 0 }?.let { if (it > 1000) it / 1000f else it.toFloat() }
         val fpsRaw = fl("fps")?.takeIf { it in 1f..240f }
         val prev = Store.tele.value
         val nextHist = if (fpsRaw != null) (prev.fpsHistory + fpsRaw).takeLast(24) else prev.fpsHistory
@@ -310,6 +312,11 @@ class PanelService : Service() {
             leds = m["leds"].orEmpty().split(',').filter { it.isNotBlank() },
             helperAlive = Helper.alive(),
             maxTodayC = maxOf(prev.maxTodayC, soc ?: 0f),
+            skinC = c("th_skin") ?: prev.skinC,
+            gpuC = c("th_gpu") ?: prev.gpuC,
+            throttleC = c("thr_cpu") ?: prev.throttleC,
+            throttleMaxC = c("thr_cpu_max") ?: prev.throttleMaxC,
+            skinThrottleC = c("thr_skin") ?: prev.skinThrottleC,
         )
         com.nikalbazu.ids.core.ClusterTune.refresh(this, Helper.folder)
         val ayn = com.nikalbazu.ids.core.Ayn.values.value

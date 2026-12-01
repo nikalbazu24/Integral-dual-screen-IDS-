@@ -306,8 +306,8 @@ private fun TempBody(W: Dp, H: Dp, onTap: () -> Unit) {
     val c = tele.socC ?: 0f
     val fanBase = if (s.fan == "Inteligente" && fanNow.isNotBlank()) fanNow else s.fan
     val fanVal = tele.fanRpm?.let { "$fanBase · $it" } ?: fanBase
-    RingRows(deg(tele.socC), "chip", c / 90f, tempColor(c), listOf(
-        Row2("Batería", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—"),
+    RingRows(deg(tele.socC), "chip", c / chipScaleC(), tempColor(c), listOf(
+        tele.skinC?.let { Row2("Carcasa", "${it.toInt()} °C") } ?: Row2("Batería", tele.batteryC?.let { "${it.toInt()} °C" } ?: "—"),
         Row2("Ventilador", fanVal),
         Row2("Máxima hoy", if (tele.maxTodayC > 0) "${tele.maxTodayC.toInt()} °C" else "—"),
     ), W, H, onTap)
@@ -415,6 +415,7 @@ private fun TileContent(id: String, W0: Dp, H0: Dp, editing: Boolean, col: Color
                 }
                 "volumen" -> {
                     var v by remember { mutableIntStateOf(Device.volume()) }
+                    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); val r = Device.volume(); if (kotlin.math.abs(r - v) > 7) v = r } }
                     Slide(v, t.v[2].copy(alpha = 0.45f), verticalSlider, { if (it != v) { v = it; Device.setVolume(it) } }) {}
                 }
                 "accesos" -> AccessBody(W, H)
@@ -457,6 +458,8 @@ private fun HorizontalSliderTile(id: String, W0: Dp, H0: Dp, col: Color, editing
     val t = LocalTok.current
     val isBright = id == "brillo"
     var v by remember { mutableIntStateOf(if (isBright) Device.topBrightness() else Device.volume()) }
+    // Se actualiza solo si cambió por fuera (botones de volumen, panel de AYN), para no mostrar un número viejo.
+    LaunchedEffect(isBright) { while (true) { kotlinx.coroutines.delay(1500); val r = if (isBright) Device.topBrightness() else Device.volume(); if (kotlin.math.abs(r - v) > 7) v = r } }
     val slide by rememberUpdatedState<(Int) -> Unit> { nv ->
         v = nv
         if (!isBright) Device.setVolume(nv)

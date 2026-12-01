@@ -161,8 +161,9 @@ fun RendimientoScreen() {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     listOf(
                         Triple("Velocidad", tele.fanRpm?.toString() ?: "—", "rpm") to ((tele.fanRpm ?: 0) / 6000f),
-                        Triple("Chip", deg(tele.socC), "°C") to ((tele.socC ?: 0f) / 90f),
-                        Triple("Batería", deg(tele.batteryC), "°C") to ((tele.batteryC ?: 0f) / 60f),
+                        Triple("Chip", deg(tele.socC), "°C") to ((tele.socC ?: 0f) / chipScaleC()),
+                        tele.skinC?.let { sk -> Triple("Carcasa", deg(sk), "°C") to (sk / ((tele.skinThrottleC ?: 50f) + 10f)) }
+                            ?: (Triple("Batería", deg(tele.batteryC), "°C") to ((tele.batteryC ?: 0f) / 60f)),
                     ).forEachIndexed { i, (info, frac) ->
                         Row(Modifier.weight(1f).card(t, listOf(2, 4, 1)[i]).padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -174,9 +175,12 @@ fun RendimientoScreen() {
                 Row(Modifier.fillMaxWidth().card(t).padding(10.dp)) {
                     SegRow(listOf("Silencio", "Auto", "Inteligente", "Máx", "Personalizado"), s.fan, height = 50.dp, size = 14.5.sp) { Device.setFan(it) }
                 }
+                val th = throttleC().toInt()
+                T((if (tele.throttleC != null) "Tu Thor empieza a frenar el chip a $th °C" else "Referencia: el chip empieza a frenar cerca de $th °C") +
+                    (tele.skinThrottleC?.let { " · la carcasa, a ${it.toInt()} °C" } ?: "") + ".", 14.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
                 if (s.fan == "Inteligente") {
                     val now by Store.fanNow.collectAsState()
-                    T("Inteligente ajusta el ventilador según el chip: bajo 55 °C Silencio, 55–70 °C Auto y sobre 70 °C Máx. Ahora: " + now.ifBlank { "leyendo…" },
+                    T("Inteligente ajusta el ventilador según el chip: bajo ${th - 35} °C Silencio, ${th - 35}–${th - 20} °C Auto y sobre ${th - 20} °C Máx. Ahora: " + now.ifBlank { "leyendo…" },
                         14.5.sp, FontWeight.Medium, t.mu, maxLines = 3)
                 }
                 Card {

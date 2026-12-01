@@ -118,6 +118,13 @@ data class Tele(
     val leds: List<String> = emptyList(),
     val helperAlive: Boolean = false,
     val maxTodayC: Float = 0f,
+    /** Carcasa (lo que siente la mano) y GPU, según el sistema térmico de la consola. */
+    val skinC: Float? = null,
+    val gpuC: Float? = null,
+    /** Umbrales reales de la consola: a cuántos °C empieza a frenar el chip, su tope, y el de la carcasa. */
+    val throttleC: Float? = null,
+    val throttleMaxC: Float? = null,
+    val skinThrottleC: Float? = null,
 )
 
 object Freq {

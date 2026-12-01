@@ -42,21 +42,38 @@ fun stats(t: Tele): List<Stat> {
     )
 }
 
+/**
+ * Marcas de temperatura según la propia consola: la Thor informa a cuántos grados empieza a frenar el chip
+ * (en un Snapdragon 8 Gen 2 suele ser ~95 °C). Si aún no se leyó, se usa ese valor de referencia.
+ *  - Fría: bajo 40 °C · Normal: hasta 30 °C antes del freno · Caliente: hasta 10 °C antes · Muy caliente: cerca o pasado el freno.
+ */
+fun throttleC(): Float = com.nikalbazu.ids.core.Store.tele.value.throttleC?.takeIf { it in 60f..130f } ?: 95f
+
+/** Tope de los anillos de temperatura del chip: el máximo de la consola, o el freno + 15 °C. */
+fun chipScaleC(): Float = com.nikalbazu.ids.core.Store.tele.value.throttleMaxC?.takeIf { it > throttleC() } ?: (throttleC() + 15f)
+
 /** Colores de temperatura: frío azul, normal verde, caliente naranjo, muy caliente rojo. */
-fun tempColor(c: Float): Color = when {
-    c <= 0f -> Color(0xFF8A8792)
-    c < 35f -> Color(0xFF5AB4F0)
-    c < 55f -> Color(0xFF5CD68A)
-    c < 70f -> Color(0xFFF5A04A)
-    else -> Color(0xFFF0605A)
+fun tempColor(c: Float): Color {
+    val th = throttleC()
+    return when {
+        c <= 0f -> Color(0xFF8A8792)
+        c < 40f -> Color(0xFF5AB4F0)
+        c < th - 30f -> Color(0xFF5CD68A)
+        c < th - 10f -> Color(0xFFF5A04A)
+        else -> Color(0xFFF0605A)
+    }
 }
 
-fun tempState(c: Float): String = when {
-    c <= 0f -> "Leyendo…"
-    c < 35f -> "Fría"
-    c < 55f -> "Normal"
-    c < 70f -> "Caliente"
-    else -> "Muy caliente"
+fun tempState(c: Float): String {
+    val th = throttleC()
+    return when {
+        c <= 0f -> "Leyendo…"
+        c < 40f -> "Fría"
+        c < th - 30f -> "Normal"
+        c < th - 10f -> "Caliente"
+        c < th -> "Muy caliente"
+        else -> "Frenando"
+    }
 }
 
 /** Color de estabilidad de FPS: verde fluido, ámbar medio, coral bajo. */
@@ -130,12 +147,14 @@ private fun BrightPopup(onClose: () -> Unit) {
 private fun VolumePopup(onClose: () -> Unit) {
     val t = LocalTok.current
     val streams = listOf("Multimedia" to AudioManager.STREAM_MUSIC, "Avisos" to AudioManager.STREAM_NOTIFICATION, "Sistema" to AudioManager.STREAM_SYSTEM)
-    PopupFrame("Volumen por canal", "Ajusta cada tipo de sonido de la consola por separado.", onClose) {
+    PopupFrame("Volumen por canal", "Lo que se oye depende de Multimedia y del Amplificador de AYN: si uno está bajo, suena bajo.", onClose) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
             streams.forEachIndexed { i, (name, st) ->
-                var v by remember { mutableIntStateOf(Device.volume(st)) }
-                PopBar(name, v, t.v[listOf(2, 3, 1)[i]].copy(alpha = 0.45f), { val n = (it * 100).toInt(); if (n != v) { v = n; Device.setVolume(n, st) } }) {}
+                var v by remember { mutableIntStateOf(Device.streamVolume(st)) }
+                PopBar(name, v, t.v[listOf(2, 3, 1)[i]].copy(alpha = 0.45f), { val n = (it * 100).toInt(); if (n != v) { v = n; Device.setStreamVolume(n, st) } }) {}
             }
+            var amp by remember { mutableIntStateOf(Device.ampVolume()) }
+            PopBar("Amplificador AYN", amp, t.v[4].copy(alpha = 0.45f), { val n = (it * 100).toInt(); if (n != amp) { amp = n; Device.setAmpVolume(n) } }) {}
         }
     }
 }

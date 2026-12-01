@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=22
+VERSION=23
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -327,6 +327,42 @@ soc_temp() {
   [ "$n" -gt 0 ] && echo $((sum / n)) || echo 0
 }
 
+# Temperaturas reales según el propio sistema de la Thor (servicio térmico de Android / HAL de Qualcomm):
+# lo mismo que usa la consola para decidir cuándo bajar la velocidad. Tipos: 0 CPU, 1 GPU, 2 batería, 3 carcasa.
+# Además se leen UNA vez los umbrales de la consola: a cuántos grados empieza a frenar el chip (y la carcasa).
+TH=""; THN=0; THR=""
+thermal() {
+  out=$(dumpsys thermalservice 2>/dev/null)
+  [ -n "$out" ] || return
+  TH=$(echo "$out" | awk '
+    /Current temperatures from HAL/ { on = 1; next }
+    on && /^[^ \t]/ { on = 0 }
+    on && /Temperature\{/ {
+      v = ""; ty = ""
+      if (match($0, /mValue=[-0-9.]+/)) v = substr($0, RSTART + 7, RLENGTH - 7)
+      if (match($0, /mType=[0-9]+/)) ty = substr($0, RSTART + 6, RLENGTH - 6)
+      if (v == "" || ty == "" || v + 0 <= 0 || v + 0 > 150) next
+      if (!(ty in mx) || v + 0 > mx[ty]) mx[ty] = v + 0
+    }
+    END { printf "th_cpu=%s th_gpu=%s th_bat=%s th_skin=%s", mx[0], mx[1], mx[2], mx[3] }')
+  if [ -z "$THR" ]; then
+    THR=$(echo "$out" | awk '
+      /static thresholds from HAL/ { on = 1; next }
+      on && /^[^ \t]/ { on = 0 }
+      on && /TemperatureThreshold\{/ && match($0, /mHotThrottlingThresholds=\[[^]]*\]/) {
+        ty = ""; if (match($0, /mType=[0-9]+/)) ty = substr($0, RSTART + 6, RLENGTH - 6)
+        match($0, /mHotThrottlingThresholds=\[[^]]*\]/)
+        lst = substr($0, RSTART + 26, RLENGTH - 27); n = split(lst, a, ",")
+        first = ""; last = ""
+        for (i = 1; i <= n; i++) { x = a[i]; gsub(/ /, "", x); if (x != "NaN" && x + 0 > 0) { if (first == "") first = x; last = x } }
+        if (first != "" && (!(ty in f) || first + 0 < f[ty])) f[ty] = first + 0
+        if (last != "" && (!(ty in l) || last + 0 > l[ty])) l[ty] = last + 0
+      }
+      END { printf "thr_cpu=%s thr_cpu_max=%s thr_skin=%s", f[0], l[0], f[3] }')
+    [ -n "$THR" ] || THR="none"
+  fi
+}
+
 # Caché estático de hardware (se lee una sola vez al iniciar para ahorrar CPU)
 HW0=$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null)
 HW3=$(cat /sys/devices/system/cpu/cpufreq/policy3/cpuinfo_max_freq 2>/dev/null)
@@ -345,6 +381,8 @@ telemetry() {
     echo "v=$VERSION"
     echo "t=$(date +%s)"
     echo "soc=$(soc_temp)"
+    [ $((THN % 5)) -eq 0 ] && thermal; THN=$((THN + 1))
+    for kv in $TH $THR; do case "$kv" in *=?*) echo "$kv";; esac; done
     echo "hw0=$HW0"; echo "hw3=$HW3"; echo "hw7=$HW7"
     echo "bl=$BL_LIST"; echo "leds=$LED_LIST"
     if [ "$full" = 1 ]; then
