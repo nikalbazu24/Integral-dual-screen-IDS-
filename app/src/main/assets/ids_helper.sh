@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=26
+VERSION=27
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -479,7 +479,7 @@ run() {
     fan) num "$a" && settings put system fan_mode "$a";;
     perf) num "$a" && settings put system performance_mode "$a";;
     hz) num "$a" && settings put system peak_refresh_rate "$a.0" && settings put system min_refresh_rate "$a.0";;
-    bright) num "$a" && settings put system screen_brightness "$a";;
+    bright) num "$a" && settings put system screen_brightness_mode 0 && settings put system screen_brightness "$a";;
     blight)
       case "$a" in ''|*/*|*..*) return;; esac
       num "$b" || return

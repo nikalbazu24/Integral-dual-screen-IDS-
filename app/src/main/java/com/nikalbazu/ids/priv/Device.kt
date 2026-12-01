@@ -97,7 +97,14 @@ object Device {
         SysSettings.System.getInt(ctx.contentResolver, SysSettings.System.SCREEN_BRIGHTNESS) * 100 / 255
     }.getOrDefault(50)
 
-    fun setTopBrightness(pct: Int) = Helper.send("bright ${(pct.coerceIn(1, 100) * 255) / 100}")
+    /**
+     * Brillo de arriba, al instante por el servicio de la Thor. Apaga el brillo automático: con él prendido,
+     * Android ignora el valor manual (igual que al mover la barra de brillo del sistema en modo manual).
+     */
+    fun setTopBrightness(pct: Int) {
+        val v = (pct.coerceIn(1, 100) * 255) / 100
+        if (!PServer.oneway("settings put system screen_brightness_mode 0;settings put system screen_brightness $v")) Helper.send("bright $v")
+    }
 
     /** Brillo de la pantalla de abajo en % real (la app lo escala al máximo que acepta esa pantalla). */
     /** Brillo de la pantalla de abajo: igual que AYN, DisplayManager.setBrightness(pantalla de abajo, 0..1). */
@@ -105,8 +112,12 @@ object Device {
         val p = pct.coerceIn(1, 100)
         bottomSet = p
         val id = bottomDisplayId()
-        if (id >= 0 && setBrightnessCode > 0) Helper.send("dbright $setBrightnessCode $id ${String.format(java.util.Locale.US, "%.3f", p / 100f)}")
-        Helper.send("ayn dual_screen_brightness_level $p")
+        val f = String.format(java.util.Locale.US, "%.3f", p / 100f)
+        val direct = if (id >= 0 && setBrightnessCode > 0) "service call display $setBrightnessCode i32 $id f $f >/dev/null;" else ""
+        if (!PServer.oneway("${direct}settings put system dual_screen_brightness_level $p")) {
+            if (direct.isNotEmpty()) Helper.send("dbright $setBrightnessCode $id $f")
+            Helper.send("ayn dual_screen_brightness_level $p")
+        }
     }
     private var bottomSet = -1
     val bottomPct: Int get() = if (bottomSet > 0) bottomSet else readBottomBrightness()

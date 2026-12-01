@@ -458,13 +458,31 @@ private fun HorizontalSliderTile(id: String, W0: Dp, H0: Dp, col: Color, editing
     val t = LocalTok.current
     val isBright = id == "brillo"
     var v by remember { mutableIntStateOf(if (isBright) Device.topBrightness() else Device.volume()) }
-    // Se actualiza solo si cambió por fuera (botones de volumen, panel de AYN), para no mostrar un número viejo.
-    LaunchedEffect(isBright) { while (true) { kotlinx.coroutines.delay(1500); val r = if (isBright) Device.topBrightness() else Device.volume(); if (kotlin.math.abs(r - v) > 7) v = r } }
+    // Se actualiza solo si cambió por fuera (botones de volumen, panel de AYN), pero NUNCA mientras la estás
+    // moviendo ni justo después (antes la devolvía al valor viejo a mitad del arrastre y el brillo no cambiaba).
+    var touched by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isBright) {
+        while (true) {
+            kotlinx.coroutines.delay(1500)
+            if (System.currentTimeMillis() - touched < 4000) continue
+            val r = if (isBright) Device.topBrightness() else Device.volume()
+            if (kotlin.math.abs(r - v) > 7) v = r
+        }
+    }
+    var lastLive by remember { mutableLongStateOf(0L) }
     val slide by rememberUpdatedState<(Int) -> Unit> { nv ->
         v = nv
+        touched = System.currentTimeMillis()
         if (!isBright) Device.setVolume(nv)
+        else if (touched - lastLive > 120) {
+            // El brillo cambia en vivo mientras deslizas (antes solo al soltar)
+            lastLive = touched
+            Device.setTopBrightness(nv)
+            if (Store.settings.value.brightLinked) Device.setBottomBrightness(nv)
+        }
     }
     val release by rememberUpdatedState<() -> Unit> {
+        touched = System.currentTimeMillis()
         if (isBright) {
             Device.setTopBrightness(v)
             if (Store.settings.value.brightLinked) Device.setBottomBrightness(v)
