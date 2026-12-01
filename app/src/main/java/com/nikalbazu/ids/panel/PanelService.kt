@@ -71,6 +71,7 @@ class PanelService : Service() {
         instance = this
         startForeground(1, notification())
         host = OverlayHost(this)
+        Helper.onLaunch = { Device.applyLeds() }
         Helper.ensureRunning()
         com.nikalbazu.ids.core.Ayn.start(this)
         Device.readVendorModes()

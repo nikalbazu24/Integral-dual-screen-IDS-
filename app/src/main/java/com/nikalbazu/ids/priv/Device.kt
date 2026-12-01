@@ -243,8 +243,12 @@ object Device {
         pending[name] = on to System.currentTimeMillis() + 4000
         states.value = states.value + (name to on)
         AYN_DIRECT[name]?.let { (k, onV, offV) ->
-            if (k == "joystick_light_enabled" && on) applyLeds() else Helper.send("ayn $k ${if (on) onV else offV}")
-            if (k == "joystick_light_enabled") Store.update { it.copy(effect = if (on) (if (it.effect == "Apagadas") "Fijo" else it.effect) else "Apagadas") }
+            if (k == "joystick_light_enabled") {
+                // Primero se guarda el efecto y DESPUÉS se aplica: antes se aplicaba con el efecto viejo
+                // ("Apagadas") y la luz nunca volvía a encender desde este botón.
+                Store.update { it.copy(effect = if (on) (if (it.effect == "Apagadas") "Fijo" else it.effect) else "Apagadas") }
+                applyLeds() // al apagar manda "lights 0", que además detiene respirar/arcoíris
+            } else Helper.send("ayn $k ${if (on) onV else offV}")
             return
         }
         if (name in com.nikalbazu.ids.core.Community.all()) { applyLearned(name, on); return }
@@ -358,6 +362,8 @@ object Device {
     /** Lee lo que tiene AYN guardado (color, brillo, encendido) para que IDS parta igual que la consola. */
     fun syncLedsFromSystem() {
         val a = com.nikalbazu.ids.core.Ayn.values.value
+        // Con respirar/arcoíris el color guardado en el sistema es un paso de la animación, no el elegido.
+        if (Store.settings.value.effect in setOf("Respirar", "Arcoíris")) return
         val cols = a["joystick_led_light_picker_color"]?.split(',')?.mapNotNull { c ->
             c.trim().removePrefix("#").takeLast(6).toLongOrNull(16)?.let { 0xFF000000 or it }
         } ?: return

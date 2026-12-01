@@ -17,7 +17,9 @@ object Helper {
     private lateinit var ctx: Context
     private var lastLaunch = 0L
     var method: String = "ninguno"; private set
-    private const val VERSION = "20"
+    private const val VERSION = "21"
+    /** Se llama cuando se (re)inicia el ayudante: un ayudante nuevo no sabe qué luces/efecto había. */
+    var onLaunch: (() -> Unit)? = null
     private var lastKeyMtime = 0L
     private var lastKeyCached: Pair<String, String>? = null
     /** Todo lo que toca archivos va en segundo plano para que el panel nunca se trabe. */
@@ -53,6 +55,7 @@ object Helper {
                 PServer.launchWithSu(cmd) -> "root"
                 else -> "ninguno"
             }
+            if (method != "ninguno") onLaunch?.invoke()
         } catch (e: Throwable) {
             ErrorReporter.report("Helper.ensureRunning", e)
         }

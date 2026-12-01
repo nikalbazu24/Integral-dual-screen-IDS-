@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=20
+VERSION=21
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -222,19 +222,28 @@ led_set() { # lado r g b brillo
   done
 }
 
-# Luces de los sticks: las aplica el sistema de AYN al cambiar estos ajustes
-LC=""; LB=""; LON=""
-lights_set() { # encendido colorIzq colorDer brillo%  (solo escribe lo que cambió: así responde rápido)
-  if [ "$1" = 0 ]; then settings put system joystick_light_enabled "0,0"; LON=0; return; fi
-  col="#ff$2,#ff$3"
-  [ "$col" != "$LC" ] && { settings put system joystick_led_light_picker_color "$col"; LC="$col"; }
+# Luces de los sticks: las aplica el sistema de AYN al cambiar estos ajustes.
+# Se escriben SIEMPRE los tres (sin recordar lo último enviado): si el valor es igual, Android lo ignora solo,
+# y así nunca se queda pegado cuando el color o el encendido se cambiaron desde la barra o el panel de AYN.
+lights_set() { # encendido colorIzq colorDer brillo%
+  if [ "$1" = 0 ]; then settings put system joystick_light_enabled "0,0"; return; fi
+  settings put system joystick_led_light_picker_color "#ff$2,#ff$3"
   if [ "$4" -ge 100 ]; then bf="1.0"; else bf=$(printf '0.%02d' "$4"); fi
-  [ "$bf" != "$LB" ] && { settings put system led_light_brightness_percent "$bf"; LB="$bf"; }
-  [ "$LON" = 1 ] || { settings put system joystick_light_enabled "1,1"; LON=1; }
+  settings put system led_light_brightness_percent "$bf"
+  settings put system joystick_light_enabled "1,1"
 }
 
+# Detiene el efecto animado (respirar/arcoíris). Mata también el "settings put" que esté a medio camino
+# y espera un poco, para que ese último color viejo no pise al nuevo.
 FXP=""
-fx_stop() { [ -n "$FXP" ] && kill "$FXP" 2>/dev/null; FXP=""; }
+fx_stop() {
+  [ -n "$FXP" ] || return
+  pkill -P "$FXP" 2>/dev/null
+  kill "$FXP" 2>/dev/null
+  wait "$FXP" 2>/dev/null
+  FXP=""
+  sleep 0.35
+}
 
 diag() {
   {
@@ -489,14 +498,14 @@ run() {
       fx_stop; lights_set 1 "$a" "$a" "$b"
       r=$((16#${a%????})); g=$((16#$(echo $a | cut -c3-4))); bl=$((16#${a#????}))
       ( while true; do for k in 100 85 68 52 38 28 38 52 68 85; do
-          LC=""; settings put system joystick_led_light_picker_color "$(printf '#ff%02X%02X%02X,#ff%02X%02X%02X' $((r*k/100)) $((g*k/100)) $((bl*k/100)) $((r*k/100)) $((g*k/100)) $((bl*k/100)))"
+          settings put system joystick_led_light_picker_color "$(printf '#ff%02X%02X%02X,#ff%02X%02X%02X' $((r*k/100)) $((g*k/100)) $((bl*k/100)) $((r*k/100)) $((g*k/100)) $((bl*k/100)))"
           sleep 0.3; done; done ) &
       FXP=$!;;
     fxr)
       num "$a" || return
       fx_stop; lights_set 1 FF0000 FF0000 "$a"
       ( while true; do for col in FF0000 FF6E00 FFDC00 5AFF00 00FFA0 00A0FF 3C00FF C800FF FF008C; do
-          LC=""; settings put system joystick_led_light_picker_color "#ff$col,#ff$col"; sleep 0.5; done; done ) &
+          settings put system joystick_led_light_picker_color "#ff$col,#ff$col"; sleep 0.5; done; done ) &
       FXP=$!;;
     dbright)
       num "$a" && num "$b" || return
