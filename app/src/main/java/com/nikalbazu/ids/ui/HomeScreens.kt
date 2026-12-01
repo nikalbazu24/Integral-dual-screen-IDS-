@@ -192,7 +192,7 @@ fun ControlScreen() {
         val learned = community.keys + s.learned.keys
         val names = listOf("Wi‑Fi", "Bluetooth", "No molestar") + Device.AYN_DIRECT.keys +
             Device.STOCK_BUTTONS.take(3) + Device.STOCK_BUTTONS.drop(3).filter { it in learned } +
-            listOf("Carga 80 %", "Ratón virtual")
+            emptyList<String>()
         val states by Device.states.collectAsState()
         LaunchedEffect(Unit) { Device.refreshStates() }
         Grid(3, names.size, 12.dp) { i ->

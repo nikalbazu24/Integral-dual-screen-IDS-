@@ -339,7 +339,14 @@ class PanelService : Service() {
             Store.toast("Batería baja: se activó el ahorro")
         }
         if (pct > 25 || charging) lowApplied = false
+        // Aviso de batería baja: una vez al 15 % y otra al 5 %, sin cortar lo que estés haciendo
+        if ("warn" in st.battery && !plugged) {
+            val lvl = when { pct in 1..5 -> 5; pct in 6..15 -> 15; else -> 0 }
+            if (lvl > 0 && lvl != warnedAt) { warnedAt = lvl; Store.toast("Batería al $pct % · conecta el cargador"); Store.log("Aviso: batería al $pct %", "Batería") }
+        }
+        if (plugged || pct > 20) warnedAt = 0
     }
+    private var warnedAt = 0
     private var lowApplied = false
     private var ledsSynced = false
     private var ledTick = 0

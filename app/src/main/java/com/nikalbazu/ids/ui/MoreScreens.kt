@@ -215,16 +215,16 @@ fun RendimientoScreen() {
                     }
                 }
                 val items = listOf(
-                    Triple("Carga 80 %", "Limitar carga al 80 %", "Cuida la batería si juegas enchufado"),
+                    Triple("lim", "Límite de carga", when (val m = Device.chargeLimitMode()) { "off" -> "Apagado · toca para 80 %"; "80" -> "80 % de AYN · más en Consola › Accesos"; else -> "Personalizado $m % · cámbialo en Consola › Accesos" }),
                     Triple("low", "Ahorro automático al 20 %", "Pasa a 60 Hz y perfil Batería"),
                     Triple("warn", "Aviso de batería baja", "En la pantalla de abajo, sin cortar"),
-                    Triple("night", "Carga nocturna", "Carga lento de noche para cuidarla"),
+                    Triple("night", "Carga nocturna", "De 23:00 a 7:00 se queda en 80 % (si no tienes otro límite)"),
                 )
                 Grid(2, items.size, 12.dp) { i ->
                     val (k, name, hint) = items[i]
-                    val on = if (k == "Carga 80 %") k in s.toggles else k in s.battery
+                    val on = if (k == "lim") Device.chargeLimitMode() != "off" else k in s.battery
                     ToggleCard(name, hint, on, Modifier.weight(1f), 96.dp) {
-                        if (k == "Carga 80 %") Device.toggle(k)
+                        if (k == "lim") Device.setChargeLimit(if (on) "off" else "80")
                         else Store.update { st -> st.copy(battery = if (k in st.battery) st.battery - k else st.battery + k) }
                     }
                 }

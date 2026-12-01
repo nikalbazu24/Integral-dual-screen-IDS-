@@ -312,14 +312,19 @@ object Device {
 
     /** Límite propio: al llegar al %, la consola sigue enchufada pero deja de cargar la batería (carga directa). */
     fun chargeTick(pct: Int, plugged: Boolean) {
-        val target = Store.settings.value.chargeLimit.toIntOrNull() ?: return
+        val st = Store.settings.value
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        // Carga nocturna: de 23:00 a 7:00 se queda en 80 % (solo si no hay otro límite elegido)
+        val night = "night" in st.battery && st.chargeLimit == "off" && chargeLimitMode() == "off" && (hour >= 23 || hour < 7)
+        val target = st.chargeLimit.toIntOrNull() ?: (if (night) 80 else null)
+        if (target == null) { if (st.limitOwns) releaseLimitDps(); return }
         val owns = Store.settings.value.limitOwns
         val dpsOn = com.nikalbazu.ids.core.Ayn.values.value["is_charging_separation"] == "1"
         when {
             plugged && pct >= target && !dpsOn && !owns -> {
                 putSys("is_charging_separation", "1")
                 Store.update { it.copy(limitOwns = true) }
-                Store.log("Batería al $pct % → deja de cargar (límite $target %)", "Carga")
+                Store.log("Batería al $pct % → deja de cargar (límite $target %${if (night) ", carga nocturna" else ""})", "Carga")
             }
             owns && (!plugged || pct <= target - 3) -> releaseLimitDps()
         }
