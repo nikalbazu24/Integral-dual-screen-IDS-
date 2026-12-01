@@ -699,7 +699,7 @@ private fun ConsolaBody(W: Dp, H: Dp) {
                     T("Rendimiento", lblSp, FontWeight.SemiBold, t.mu, maxLines = 1)
                     if (W >= 290.dp) T("ClusterTune · $ctLabel", lblSp, FontWeight.Bold, t.tx, maxLines = 1)
                 }
-                val opts = listOf("Ahorro", "Equilibrado", "Rendimiento")
+                val opts = Device.PERF_NAMES
                 Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (fit3) opts.forEach { o ->
                         Pill(o, s.perf == o, Modifier.weight(1f).fillMaxHeight(), Dp.Unspecified, pillSp) { Device.setPerf(o) }
@@ -745,7 +745,7 @@ private fun ConsolaBody(W: Dp, H: Dp) {
         }
     } else {
         val all = listOf(
-            Triple("Rendimiento", listOf("Ahorro", "Equilibrado", "Rendimiento"), s.perf) to { o: String -> Device.setPerf(o) },
+            Triple("Rendimiento", Device.PERF_NAMES, s.perf) to { o: String -> Device.setPerf(o) },
             Triple("Ventilador", listOf("Silencio", "Inteligente", "Máx"), s.fan) to { o: String -> Device.setFan(o) },
             Triple("Pantallas", listOf("Dos", "Arriba", "Abajo"), s.mode) to { o: String -> Device.setScreens(o) },
             Triple("Refresco", listOf("60 Hz", "120 Hz"), s.hz) to { o: String -> Device.setHz(o) },

@@ -81,6 +81,31 @@ fun RendimientoScreen() {
             tab,
         ) { id -> Store.nav { it.copy(ctTab = id) } }
 
+        if (tab == "perf") Card(accent = 3) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T("Modo de la consola (AYN)", 19.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+                T("el mismo de la barra de AYN", 13.5.sp, FontWeight.Medium, t.mu, maxLines = 1)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(
+                    "Standard" to "Uso diario, consume menos",
+                    "Performance" to "Más potencia para juegos",
+                    "High Performance" to "Todo al máximo (más calor)",
+                ).forEach { (name, hint) ->
+                    val on = s.perf == name
+                    val shape = RoundedCornerShape(20.dp)
+                    Column(
+                        Modifier.weight(1f).height(78.dp).then(if (on) Modifier.background(t.sel, shape) else Modifier.card(t, null, 20.dp))
+                            .clip(shape).tap { Device.setPerf(name) }.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        T(name, 17.sp, FontWeight.ExtraBold, if (on) t.selTx else t.tx, maxLines = 1)
+                        T(hint, 13.sp, FontWeight.Medium, if (on) t.selTx.copy(alpha = 0.72f) else t.mu, maxLines = 1)
+                    }
+                }
+            }
+            T("Debajo, los topes de ClusterTune afinan cada núcleo dentro del modo elegido.", 13.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
+        }
         when (tab) {
             "perf" -> Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.weight(1.85f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -406,7 +431,7 @@ fun ConsolaScreen() {
                             T("Refresco", 14.sp, FontWeight.SemiBold, t.mu)
                             SegRow(listOf("60 Hz", "120 Hz"), p.hz, height = 42.dp, size = 14.5.sp) { o -> set { it.copy(hz = o) } }
                             T("Rendimiento", 14.sp, FontWeight.SemiBold, t.mu)
-                            SegRow(listOf("Ahorro", "Equilibrado", "Rendimiento"), p.perf, height = 42.dp, size = 14.5.sp) { o -> set { it.copy(perf = o) } }
+                            SegRow(Device.PERF_NAMES, p.perf, height = 42.dp, size = 14.5.sp) { o -> set { it.copy(perf = o) } }
                             T("Ventilador", 14.sp, FontWeight.SemiBold, t.mu)
                             SegRow(listOf("Silencio", "Inteligente", "Máx"), p.fan, height = 42.dp, size = 14.5.sp) { o -> set { it.copy(fan = o) } }
                             T("CPU/GPU: ${p.ct} (Rendimiento › Por juego)", 14.sp, FontWeight.Medium, t.mu)

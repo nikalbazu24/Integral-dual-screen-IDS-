@@ -21,7 +21,11 @@ object Device {
 
     // Valores que usa el sistema de AYN en Settings.System
     private val FAN = mapOf("Silencio" to 1, "Auto" to 4, "Máx" to 5, "Personalizado" to 6)
-    private val PERF = mapOf("Ahorro" to 0, "Equilibrado" to 1, "Rendimiento" to 2, "Máximo" to 2)
+    // Modos de rendimiento propios de AYN (performance_mode), con sus nombres de fábrica
+    val PERF_NAMES = listOf("Standard", "Performance", "High Performance")
+    private val PERF = mapOf("Standard" to 0, "Performance" to 1, "High Performance" to 2)
+    /** Nombres viejos de IDS → nombres de AYN. */
+    fun perfName(old: String): String = when (old) { "Ahorro" -> "Standard"; "Equilibrado" -> "Performance"; "Rendimiento", "Máximo" -> "High Performance"; else -> old }
 
     /** Momento del último cambio hecho desde IDS (para no pisarlo con una lectura vieja). */
     @Volatile var lastSet = 0L
@@ -83,7 +87,7 @@ object Device {
         Store.update { s ->
             s.copy(
                 fan = if (s.fan == "Inteligente") s.fan else FAN.entries.firstOrNull { it.value == fan }?.key ?: s.fan,
-                perf = when (perf) { 0 -> "Ahorro"; 1 -> "Equilibrado"; 2 -> "Rendimiento"; else -> s.perf },
+                perf = PERF_NAMES.getOrNull(perf ?: -1) ?: s.perf,
             )
         }
     }

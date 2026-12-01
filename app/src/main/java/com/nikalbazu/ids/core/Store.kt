@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 /** Configuración por juego (se aplica sola al abrir la app). */
 data class GameProfile(
     val hz: String = "120 Hz",
-    val perf: String = "Equilibrado",
+    val perf: String = "Performance",
     val fan: String = "Inteligente",
     val ct: String = "Ninguno",
     val fps: Int = 60,
@@ -31,7 +31,7 @@ data class Settings(
     val layout: List<Tile> = Grid.DEFAULT,
     val mode: String = "Dos",
     val hz: String = "120 Hz",
-    val perf: String = "Equilibrado",
+    val perf: String = "Performance",
     val fan: String = "Inteligente",
     val ct: String = "Stock",
     /** Brillo: mover las dos pantallas juntas con la barra general. */
@@ -308,7 +308,7 @@ object Store {
         val games = o.optJSONObject("games")?.let { g ->
             g.keys().asSequence().associateWith { k ->
                 val p = g.getJSONObject(k)
-                GameProfile(p.optString("hz", "120 Hz"), p.optString("perf", "Equilibrado"), p.optString("fan", "Inteligente"),
+                GameProfile(p.optString("hz", "120 Hz"), com.nikalbazu.ids.priv.Device.perfName(p.optString("perf", "Performance")), p.optString("fan", "Inteligente"),
                     p.optString("ct", "Ninguno"), p.optInt("fps", 60), p.optString("pane", "Inicio"))
             }
         } ?: emptyMap()
@@ -327,7 +327,7 @@ object Store {
             layout = o.optJSONArray("layout")?.let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { t ->
                 Tile(t.optString("id"), t.optInt("x"), t.optInt("y"), t.optInt("w", 1), t.optInt("h", 1)).takeIf { it.id in Grid.INFO && it.inside() } } } }
                 ?.takeIf { it.isNotEmpty() } ?: d.layout,
-            mode = o.optString("mode", d.mode), hz = o.optString("hz", d.hz), perf = o.optString("perf", d.perf),
+            mode = o.optString("mode", d.mode), hz = o.optString("hz", d.hz), perf = com.nikalbazu.ids.priv.Device.perfName(o.optString("perf", d.perf)),
             fan = o.optString("fan2", d.fan), brightLinked = o.optBoolean("brightLinked", d.brightLinked),
             stockMode = o.optString("stockMode", "").takeIf { it in setOf("off", "hide", "block") } ?: when {
                 o.optBoolean("permStock", false) || o.optBoolean("blockStock", false) -> "block"
