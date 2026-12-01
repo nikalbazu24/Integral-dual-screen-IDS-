@@ -60,6 +60,12 @@ data class Settings(
     val trig: String = "Analógico",
     val vib: Int = 60,
     val deadZone: Int = 10,
+    /** Botones del panel rápido (Accesos), en orden. */
+    val quick: List<String> = listOf("dps", "land", "shot", "ram", "save", "keep", "lim"),
+    /** Límite de carga: "off", "80" (el de AYN) o un número (50–95) que IDS cumple con carga directa. */
+    val chargeLimit: String = "off",
+    /** IDS encendió la carga directa por el límite personalizado (para apagarla solo él). */
+    val limitOwns: Boolean = false,
     val battery: Set<String> = setOf("warn"),
     val notes: String = "",
     val aynKey: String = "",
@@ -101,6 +107,8 @@ data class Tele(
     val batteryC: Float? = null,
     val batteryPct: Int = 0,
     val charging: Boolean = false,
+    /** Enchufada (aunque no esté cargando, por ejemplo con carga directa). */
+    val plugged: Boolean = false,
     val watts: Float? = null,
     val minutesLeft: Int? = null,
     val cpuCur: Map<String, Int> = emptyMap(),
@@ -267,7 +275,7 @@ object Store {
         put("automation", JSONArray(s.automation.toList())); put("toggles", JSONArray(s.toggles.toList()))
         put("ledL", s.ledL); put("ledR", s.ledR); put("ledSame", s.ledSame); put("effect", s.effect)
         put("ledBright", s.ledBright); put("curve", JSONArray(s.curve)); put("trig", s.trig); put("vib", s.vib)
-        put("deadZone", s.deadZone); put("battery", JSONArray(s.battery.toList())); put("notes", s.notes)
+        put("deadZone", s.deadZone); put("quick", JSONArray(s.quick)); put("chargeLimit", s.chargeLimit); put("limitOwns", s.limitOwns); put("battery", JSONArray(s.battery.toList())); put("notes", s.notes)
         put("aynKey", s.aynKey); put("replaceStock", s.replaceStock); put("bottomDisplay", s.bottomDisplay)
         put("favorites", JSONArray(s.favorites)); put("timerMin", s.timerMin)
         val g = JSONObject()
@@ -328,7 +336,8 @@ object Store {
             ledL = o.optLong("ledL", d.ledL), ledR = o.optLong("ledR", d.ledR), ledSame = o.optBoolean("ledSame", d.ledSame),
             effect = o.optString("effect", d.effect), ledBright = o.optInt("ledBright", d.ledBright),
             curve = o.ints("curve") ?: d.curve, trig = o.optString("trig", d.trig), vib = o.optInt("vib", d.vib),
-            deadZone = o.optInt("deadZone", d.deadZone), battery = o.strings("battery")?.toSet() ?: d.battery,
+            deadZone = o.optInt("deadZone", d.deadZone), quick = o.strings("quick") ?: d.quick,
+            chargeLimit = o.optString("chargeLimit", d.chargeLimit), limitOwns = o.optBoolean("limitOwns", d.limitOwns), battery = o.strings("battery")?.toSet() ?: d.battery,
             notes = o.optString("notes", d.notes), aynKey = o.optString("aynKey", d.aynKey),
             replaceStock = o.optBoolean("replaceStock", d.replaceStock), bottomDisplay = o.optInt("bottomDisplay", d.bottomDisplay),
             favorites = o.strings("favorites") ?: d.favorites, games = games, timerMin = o.optInt("timerMin", d.timerMin),

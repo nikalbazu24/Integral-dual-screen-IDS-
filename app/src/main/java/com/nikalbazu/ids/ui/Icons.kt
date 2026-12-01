@@ -38,6 +38,23 @@ object Ico {
     const val SLIDERS = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"
     const val CHECK = "M5 13l4 4L19 7"
     const val SHIELD = "M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6l7-3z"
+    const val ECO = "M3 7h15a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM22 10v4M7 15c0-4 2-6 7-6-.5 4-2.5 6-7 6zM7 15l3-3"
+    const val LIMIT = "M3 7h15a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM22 10v4M5 10v4M8 10v4M11 10v4M14 9v6"
+    const val WIFI = "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"
+    const val BT = "M7 7l10 10-5 4V3l5 4L7 17"
+    const val MOON = "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"
+    const val BULB = "M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"
+    const val XCLOSE = "M6 6l12 12M18 6 6 18"
+    const val LOCK = "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"
+    const val MOUSE = "M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6zM12 7v4"
+    const val KEYS = "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10"
+    const val HOME = "M3 11 12 3l9 8M5 9.5V21h14V9.5M9 15h6"
+    const val VIBE = "M8 4h8v16H8zM4 8v8M20 8v8M1.5 10v4M22.5 10v4"
+    const val HZ = "M2 12h4l3-7 4 14 3-7h6"
+    const val PLUS = "M12 5v14M5 12h14"
+    const val EDIT = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"
+    const val STYLE = "M4 6h16M4 12h10M4 18h6"
+    const val BTN = "M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z"
 }
 
 @Composable

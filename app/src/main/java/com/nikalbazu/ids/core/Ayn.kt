@@ -16,6 +16,8 @@ object Ayn {
         "fan_mode", "performance_mode", "is_charging_separation", "force_landscape", "keep_screen_on",
         "screen_focus_lock", "enable_system_key_focus_lock", "joystick_light_enabled", "joystick_led_light_picker_color",
         "led_light_brightness_percent", "dual_screen_brightness_level", "screen_brightness",
+        "global_gamepad_to_mouse_mode", "key_adapter_enable", "prevent_press_home_accidentally", "vibrate_on",
+        "vibrate_strength_value", "percent_80_charge_limit", "trigger_input_mode",
     )
     val values = MutableStateFlow<Map<String, String>>(emptyMap())
     private var started = false

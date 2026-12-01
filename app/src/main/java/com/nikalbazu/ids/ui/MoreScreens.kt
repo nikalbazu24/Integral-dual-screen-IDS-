@@ -348,41 +348,19 @@ fun ConsolaScreen() {
                 }
             }
             "quick" -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val community by com.nikalbazu.ids.core.Community.buttons.collectAsState()
-                val learned = community.keys + s.learned.keys
-                val names = listOf("Wi‑Fi", "Bluetooth", "No molestar") + Device.AYN_DIRECT.keys +
-                    Device.STOCK_BUTTONS.take(3) + Device.STOCK_BUTTONS.drop(3).filter { it in learned } +
-                    listOf("Carga 80 %", "Ratón virtual")
-                val states by Device.states.collectAsState()
-                LaunchedEffect(Unit) { Device.refreshStates() }
-                Grid(3, names.size, 10.dp) { i ->
-                    val n = names[i]
-                    val on = states[n] ?: false
-                    val label = when (n) {
-                        "Direct power supply" -> "Carga directa"
-                        "Force landscape" -> "Forzar horizontal"
-                        else -> n
-                    }
-                    val hint = when {
-                        n in Device.AYN_DIRECT -> "Ajuste de AYN"
-                        n in learned -> "Botón de AYN"
-                        n in Device.STOCK_BUTTONS -> "Sin aprender"
-                        else -> if (on) "Activado" else "Apagado"
-                    }
-                    ToggleCard(label, hint, on, Modifier.weight(1f), 84.dp) { Device.toggle(n) }
-                }
+                QuickEditor()
+                // Ajustes reales de AYN (antes solo se guardaban en IDS y no llegaban a la consola)
+                val ayn by com.nikalbazu.ids.core.Ayn.values.collectAsState()
+                val trig = remember(ayn, s.trig) { Device.trigger() }
                 Row(Modifier.fillMaxWidth().card(t).padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     T("Gatillos L2/R2", 16.5.sp, FontWeight.Bold, modifier = Modifier.width(180.dp))
-                    SegRow(listOf("Analógico", "Digital"), s.trig, Modifier.weight(1f), 46.dp) { o -> Store.update { it.copy(trig = o) } }
+                    SegRow(Device.TRIG, trig, Modifier.weight(1f), 46.dp) { o -> Device.setTrigger(o) }
                 }
-                var vib by remember(s.vib) { mutableIntStateOf(s.vib) }
-                var dz by remember(s.deadZone) { mutableIntStateOf(s.deadZone) }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StepBar("Vibración · $vib %", vib / 100f, t.v[3].copy(alpha = 0.45f), Modifier.weight(1f), height = 50.dp,
-                        onMinus = {}, onPlus = {}, onSlide = { f -> vib = (f * 100).toInt() }, onRelease = { Store.update { it.copy(vib = vib) } })
-                    StepBar("Zona muerta · $dz %", dz / 25f, t.v[3].copy(alpha = 0.45f), Modifier.weight(1f), height = 50.dp,
-                        onMinus = {}, onPlus = {}, onSlide = { f -> dz = (f * 25).toInt() }, onRelease = { Store.update { it.copy(deadZone = dz) } })
-                }
+                var vib by remember(ayn["vibrate_strength_value"], s.vib) { mutableIntStateOf(Device.vibStrength()) }
+                StepBar("Fuerza de vibración · $vib %", vib / 100f, t.v[3].copy(alpha = 0.45f), height = 50.dp,
+                    onMinus = {}, onPlus = {}, onSlide = { f -> vib = (f * 100).toInt() }, onRelease = { Device.setVibStrength(vib) })
+                T("Los botones de AYN (Auto lock, Estilo de control…) se enseñan una vez en la pantalla de arriba: Aprender botones de AYN.",
+                    14.5.sp, FontWeight.Medium, t.mu, maxLines = 3)
             }
             "games" -> {
                 val favs = apps.filter { it.pkg in s.favorites }

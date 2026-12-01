@@ -272,6 +272,7 @@ class PanelService : Service() {
         val mv = sticky?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
         val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val plugged = (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val ua = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
         val uah = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
         val amps = if (abs(ua) > 20000) abs(ua) / 1_000_000f else abs(ua) / 1000f
@@ -299,6 +300,7 @@ class PanelService : Service() {
             batteryC = tempTenths / 10f,
             batteryPct = pct,
             charging = charging,
+            plugged = plugged,
             watts = watts,
             minutesLeft = minutes,
             cpuCur = listOf("0", "3", "7").mapNotNull { p -> i("cur$p")?.let { p to it } }.toMap(),
@@ -328,6 +330,7 @@ class PanelService : Service() {
             if (System.currentTimeMillis() - Device.lastSet > 3000 && ((fanName != null && cur.fan != "Inteligente" && fanName != cur.fan) || (perfName != null && perfName != cur.perf)))
                 Store.update { it.copy(fan = if (it.fan == "Inteligente" || fanName == null) it.fan else fanName, perf = perfName ?: it.perf) }
         }
+        Device.chargeTick(pct, plugged)
         val st = Store.settings.value
         if ("low" in st.battery && !charging && pct in 1..20 && !lowApplied) {
             lowApplied = true

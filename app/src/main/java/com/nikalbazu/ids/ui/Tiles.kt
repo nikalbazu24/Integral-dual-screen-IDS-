@@ -805,7 +805,8 @@ private fun StatsBody(W: Dp, H: Dp, onTap: () -> Unit) {
     val t = LocalTok.current
     val tele by Store.tele.collectAsState()
     val list = stats(tele)
-    val cands = listOf(4 to 1, 2 to 2, 1 to 4, 2 to 1, 1 to 2, 1 to 1)
+    // Cabe lo que más botones muestre (el usuario elige cuántos en Consola › Accesos)
+    val cands = (8 downTo 1).map { it to 1 } + listOf(4 to 2, 3 to 2, 2 to 2, 3 to 3, 2 to 3, 2 to 4, 1 to 2, 1 to 3, 1 to 4)
     var bestCols = 2; var bestRows = 2; var bestScore = -1f
     for ((cols, rows) in cands) {
         val k = minOf(4, cols * rows)
@@ -848,13 +849,10 @@ private fun AccessBody(W: Dp, H: Dp) {
     val t = LocalTok.current
     val states by Device.states.collectAsState()
     LaunchedEffect(Unit) { Device.refreshStates() }
-    val items = listOf(
-        AccItem("Direct power supply", "Carga directa", Ico.POWER, 4),
-        AccItem("Force landscape", "Horizontal", Ico.LAND, 2),
-        AccItem("Captura", "Captura", Ico.SHOT, 3),
-        AccItem("Clean memory", "Limpiar RAM", Ico.RAM, 1),
-    )
-    val cands = listOf(4 to 1, 2 to 2, 1 to 4, 2 to 1, 1 to 2, 1 to 1)
+    val s by Store.settings.collectAsState()
+    val items = s.quick.mapNotNull { Quick.item(it) }
+    // Cabe lo que más botones muestre (el usuario elige cuántos en Consola › Accesos)
+    val cands = (8 downTo 1).map { it to 1 } + listOf(4 to 2, 3 to 2, 2 to 2, 3 to 3, 2 to 3, 2 to 4, 1 to 2, 1 to 3, 1 to 4)
     var bestCols = 4; var bestRows = 1; var bestScore = -1f
     for ((cols, rows) in cands) {
         val k = minOf(items.size, cols * rows)
@@ -878,23 +876,8 @@ private fun AccessBody(W: Dp, H: Dp) {
                     val i = r * bestCols + c
                     if (i < n) {
                         val it = items[i]
-                        val col = t.v[it.col % t.v.size]
-                        val action = it.key == "Clean memory" || it.key == "Captura"
-                        val on = !action && (states[it.key] ?: false)
-                        val shape = RoundedCornerShape(16.dp)
-                        val bg by animateColorAsState(if (on) t.sel else t.track, tween(150), label = "accBg")
-                        val fg by animateColorAsState(if (on) t.selTx else t.tx, tween(150), label = "accFg")
-                        val icoCol by animateColorAsState(if (on) t.selTx else col, tween(150), label = "accIco")
-                        Row(
-                            Modifier.weight(1f).fillMaxHeight().clip(shape).background(bg)
-                                .border(1.dp, if (on) Color.Transparent else Color.White.copy(alpha = 0.06f), shape)
-                                .tap { Device.toggle(it.key) }.padding(horizontal = if (iconOnly) 4.dp else 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        ) {
-                            Icon(it.ico, icoCol, icoSize, 2.2f)
-                            if (!iconOnly) T(it.label, lblSp, FontWeight.Bold, fg, maxLines = 1)
-                        }
+                        QuickButton(it, Quick.label(it, s), Quick.isOn(it, states), Modifier.weight(1f).fillMaxHeight(),
+                            iconOnly = iconOnly, icoSize = icoSize, labelSp = lblSp.value) { Quick.run(it) }
                     } else Spacer(Modifier.weight(1f))
                 }
             }

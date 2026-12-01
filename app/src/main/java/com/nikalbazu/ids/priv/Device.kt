@@ -249,7 +249,7 @@ object Device {
     val states = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val pending = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
     private val stateIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ids-states").apply { isDaemon = true } }
-    private val WATCH by lazy { listOf("Wi‑Fi", "Bluetooth", "No molestar", "Carga 80 %", "Ratón virtual", "Gatillos L2/R2") + AYN_DIRECT.keys }
+    private val WATCH by lazy { listOf("Wi‑Fi", "Bluetooth", "No molestar", "Ahorro de batería") + AYN_DIRECT.keys }
 
     fun refreshStates() = stateIo.execute {
         val now = System.currentTimeMillis()
@@ -267,10 +267,81 @@ object Device {
         "Force landscape" to Triple("force_landscape", "1", "0"),
         "Luz ambiental" to Triple("joystick_light_enabled", "1,1", "0,0"),
         "Mantener pantalla" to Triple("keep_screen_on", "1", "0"),
+        "Ratón virtual" to Triple("global_gamepad_to_mouse_mode", "1", "0"),
+        "Mapeo de teclas" to Triple("key_adapter_enable", "1", "0"),
+        "Bloqueo Home" to Triple("prevent_press_home_accidentally", "1", "0"),
+        "Vibración" to Triple("vibrate_on", "1", "0"),
     )
+    /** Ajustes de AYN que vienen encendidos de fábrica (si nunca se tocaron, no existen en el sistema). */
+    private val DEFAULT_ON = setOf("prevent_press_home_accidentally", "vibrate_on")
+
+    /** Escribe un ajuste de AYN al instante (servicio de la Thor); si no está, por el ayudante. */
+    fun putSys(key: String, value: String) {
+        val pre = if (key == "force_landscape" && value == "0") "wm set-ignore-orientation-request false;" else ""
+        if (!PServer.oneway("${pre}settings put system $key '$value'")) Helper.send("put system $key $value")
+    }
+
+    // ---- Ahorro de batería (el de Android) ----
+    fun saverOn(): Boolean = runCatching { ctx.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode }.getOrDefault(false)
+    fun setSaver(on: Boolean) {
+        val v = if (on) 1 else 0
+        if (!PServer.oneway("cmd power set-mode $v")) Helper.send("saver ${if (on) "on" else "off"}")
+    }
+
+    // ---- Límite de carga ----
+    /** "off", "80" (el de fábrica de AYN) o un % propio que IDS cumple con la carga directa. */
+    fun chargeLimitMode(): String {
+        val s = Store.settings.value.chargeLimit
+        if (s == "off" && com.nikalbazu.ids.core.Ayn.values.value["percent_80_charge_limit"] == "1") return "80"
+        return s
+    }
+
+    fun setChargeLimit(mode: String) {
+        Store.update { it.copy(chargeLimit = mode) }
+        putSys("percent_80_charge_limit", if (mode == "80") "1" else "0")
+        if (mode == "off" || mode == "80") releaseLimitDps()
+        else chargeTick(Store.tele.value.batteryPct, Store.tele.value.plugged)
+    }
+
+    private fun releaseLimitDps() {
+        if (Store.settings.value.limitOwns) {
+            putSys("is_charging_separation", "0")
+            Store.update { it.copy(limitOwns = false) }
+        }
+    }
+
+    /** Límite propio: al llegar al %, la consola sigue enchufada pero deja de cargar la batería (carga directa). */
+    fun chargeTick(pct: Int, plugged: Boolean) {
+        val target = Store.settings.value.chargeLimit.toIntOrNull() ?: return
+        val owns = Store.settings.value.limitOwns
+        val dpsOn = com.nikalbazu.ids.core.Ayn.values.value["is_charging_separation"] == "1"
+        when {
+            plugged && pct >= target && !dpsOn && !owns -> {
+                putSys("is_charging_separation", "1")
+                Store.update { it.copy(limitOwns = true) }
+                Store.log("Batería al $pct % → deja de cargar (límite $target %)", "Carga")
+            }
+            owns && (!plugged || pct <= target - 3) -> releaseLimitDps()
+        }
+    }
+
+    // ---- Gatillos y vibración (ajustes reales de AYN) ----
+    val TRIG = listOf("Analógico", "Digital", "Ambos")
+    fun trigger(): String = com.nikalbazu.ids.core.Ayn.values.value["trigger_input_mode"]?.toIntOrNull()?.let { TRIG.getOrNull(it) } ?: Store.settings.value.trig
+    fun setTrigger(mode: String) {
+        Store.update { it.copy(trig = mode) }
+        putSys("trigger_input_mode", TRIG.indexOf(mode).coerceAtLeast(0).toString())
+    }
+    fun vibStrength(): Int = com.nikalbazu.ids.core.Ayn.values.value["vibrate_strength_value"]?.toFloatOrNull()
+        ?.let { (it * 100).toInt().coerceIn(0, 100) } ?: Store.settings.value.vib
+    fun setVibStrength(pct: Int) {
+        Store.update { it.copy(vib = pct) }
+        putSys("vibrate_strength_value", String.format(java.util.Locale.US, "%.2f", pct.coerceIn(0, 100) / 100f))
+    }
 
     fun isOn(name: String): Boolean = runCatching {
-        AYN_DIRECT[name]?.let { (k, on, _) -> return com.nikalbazu.ids.core.Ayn.values.value[k]?.let { it == on || (k == "joystick_light_enabled" && it.contains('1')) } ?: false }
+        AYN_DIRECT[name]?.let { (k, on, _) -> return com.nikalbazu.ids.core.Ayn.values.value[k]?.let { it == on || (k == "joystick_light_enabled" && it.contains('1')) } ?: (k in DEFAULT_ON) }
+        if (name == "Ahorro de batería") return saverOn()
         if (name in com.nikalbazu.ids.core.Community.all()) return learnedOn(name)
         when (name) {
             "Wi‑Fi" -> ctx.getSystemService(WifiManager::class.java).isWifiEnabled
@@ -291,12 +362,16 @@ object Device {
                 // ("Apagadas") y la luz nunca volvía a encender desde este botón.
                 Store.update { it.copy(effect = if (on) (if (it.effect == "Apagadas") "Fijo" else it.effect) else "Apagadas") }
                 applyLeds() // al apagar manda "lights 0", que además detiene respirar/arcoíris
-            } else Helper.send("ayn $k ${if (on) onV else offV}")
+            } else {
+                putSys(k, if (on) onV else offV)
+                if (k == "is_charging_separation" && Store.settings.value.limitOwns) Store.update { it.copy(limitOwns = false) }
+            }
             return
         }
         if (name in com.nikalbazu.ids.core.Community.all()) { applyLearned(name, on); return }
         if (name in STOCK_BUTTONS) { Store.toast("Enséñale este botón: pantalla de arriba › Aprender botones de AYN"); return }
         when (name) {
+            "Ahorro de batería" -> { setSaver(on); return }
             "Wi‑Fi" -> Helper.send("wifi " + if (on) "on" else "off")
             "Bluetooth" -> Helper.send("bt " + if (on) "on" else "off")
             "No molestar" -> Helper.send("dnd " + if (on) "on" else "off")

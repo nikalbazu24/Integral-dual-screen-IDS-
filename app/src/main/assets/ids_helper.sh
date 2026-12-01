@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=23
+VERSION=24
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -533,6 +533,7 @@ run() {
     gpucap) num "$a" && echo "$a" > /sys/class/kgsl/kgsl-3d0/max_gpuclk;;
     wifi) case "$a" in on) svc wifi enable;; off) svc wifi disable;; esac;;
     bt) case "$a" in on) svc bluetooth enable;; off) svc bluetooth disable;; esac;;
+    saver) case "$a" in on) cmd power set-mode 1;; off) cmd power set-mode 0;; esac;;
     dnd) case "$a" in on) cmd notification set_dnd priority;; off) cmd notification set_dnd off;; esac;;
     shot)
       mkdir -p /data/media/0/Pictures/IDS
