@@ -37,7 +37,8 @@ object Quick {
         Item("ram", "Limpiar RAM", Ico.RAM, Kind.ACTION, 1),
         Item("save", "Ahorro batería", Ico.ECO, Kind.TOGGLE, 2, "Ahorro de batería"),
         Item("keep", "Pantalla activa", Ico.SUN, Kind.TOGGLE, 4, "Mantener pantalla"),
-        Item("lim", "Límite carga", Ico.LIMIT, Kind.MENU, 1),
+        Item("fan", "Ventilador", Ico.FAN, Kind.MENU, 2),
+        Item("lim", "Carga", Ico.LIMIT, Kind.MENU, 1),
         Item("wifi", "Wi‑Fi", Ico.WIFI, Kind.TOGGLE, 0, "Wi‑Fi"),
         Item("bt", "Bluetooth", Ico.BT, Kind.TOGGLE, 0, "Bluetooth"),
         Item("dnd", "No molestar", Ico.MOON, Kind.TOGGLE, 3, "No molestar"),
@@ -57,18 +58,25 @@ object Quick {
 
     fun item(id: String): Item? = all().firstOrNull { it.id == id }
 
-    /** Abre el menú del límite de carga (desde cualquier pantalla). */
-    val limMenu = MutableStateFlow(false)
+    /** Menú abierto en Consola › Accesos: "fan" (ventilador) o "lim" (carga). */
+    val menu = MutableStateFlow<String?>(null)
 
     fun label(it: Item, s: com.nikalbazu.ids.core.Settings): String = when (it.id) {
-        "lim" -> when (val m = Device.chargeLimitMode()) { "off" -> "Sin límite"; "80" -> "Límite 80 %"; else -> "Límite $m %" }
+        "fan" -> s.fan
+        "lim" -> when {
+            Device.states.value["Direct power supply"] == true -> "Carga directa"
+            Device.chargeLimitMode() != "off" -> when (val m = Device.chargeLimitMode()) { "80" -> "Límite 80 %"; else -> "Límite $m %" }
+            Device.powerMode()?.let { it != "Sin límite" } == true -> "Carga ${Device.powerMode()}"
+            else -> "Carga"
+        }
         "hz" -> s.hz
         else -> it.label
     }
 
     fun isOn(it: Item, states: Map<String, Boolean>): Boolean = when (it.kind) {
         Kind.TOGGLE -> states[it.key] ?: false
-        Kind.MENU -> Device.chargeLimitMode() != "off"
+        Kind.MENU -> it.id == "lim" && (Device.chargeLimitMode() != "off" || states["Direct power supply"] == true ||
+            Device.powerMode()?.let { m -> m != "Sin límite" } == true)
         Kind.ACTION -> false
     }
 
@@ -78,8 +86,8 @@ object Quick {
             "ram" -> Device.cleanMemory()
             "kill" -> Device.closeGame()
             "hz" -> Device.setHz(if (Store.settings.value.hz.startsWith("60")) "120 Hz" else "60 Hz")
-            "lim" -> {
-                limMenu.value = true
+            "lim", "fan" -> {
+                menu.value = if (menu.value == it.id) null else it.id
                 Store.nav { n -> n.copy(sec = "consola", conTab = "quick") }
             }
             else -> Device.toggle(it.key)
@@ -125,7 +133,7 @@ fun QuickEditor() {
     val t = LocalTok.current
     val s by Store.settings.collectAsState()
     val states by Device.states.collectAsState()
-    val limOpen by Quick.limMenu.collectAsState()
+    val menu by Quick.menu.collectAsState()
     var editing by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { Device.refreshStates() }
@@ -141,7 +149,7 @@ fun QuickEditor() {
             val it = items[i]
             QuickButton(
                 it, Quick.label(it, s), !editing && Quick.isOn(it, states), Modifier.weight(1f).height(74.dp),
-                editing = editing, picked = editing && picked == it.id,
+                editing = editing, picked = (editing && picked == it.id) || (!editing && menu == it.id),
                 onRemove = { Store.update { st -> st.copy(quick = st.quick - it.id) }; if (picked == it.id) picked = null },
             ) {
                 if (editing) picked = if (picked == it.id) null else it.id else Quick.run(it)
@@ -184,48 +192,105 @@ fun QuickEditor() {
         }
     }
 
-    if (limOpen || "lim" !in s.quick) ChargeLimitCard(closable = limOpen && "lim" in s.quick) { Quick.limMenu.value = false }
+    when {
+        menu == "fan" -> FanCard { Quick.menu.value = null }
+        menu == "lim" -> ChargeCard(closable = true) { Quick.menu.value = null }
+        "lim" !in s.quick -> ChargeCard(closable = false) {}
+    }
 }
 
-/** Menú del límite de carga: apagado, 80 % de AYN o un % propio. */
+/** Menú del ventilador (los mismos modos que Consola › Ventilador). */
 @Composable
-fun ChargeLimitCard(closable: Boolean, onClose: () -> Unit) {
+fun FanCard(onClose: () -> Unit) {
+    val t = LocalTok.current
+    val s by Store.settings.collectAsState()
+    val now by Store.fanNow.collectAsState()
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ico.FAN, t.v[2], 24.dp)
+            Spacer(Modifier.width(10.dp))
+            T("Ventilador", 18.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+            Pill("Cerrar", false, Modifier.width(110.dp), 42.dp, 14.5.sp, onClose)
+        }
+        SegRow(listOf("Silencio", "Auto", "Inteligente", "Máx", "Personalizado"), s.fan, height = 50.dp, size = 14.sp) { Device.setFan(it) }
+        T(when (s.fan) {
+            "Silencio" -> "Silencioso (Quiet de AYN)."
+            "Auto" -> "Automático de AYN (Smart)."
+            "Inteligente" -> "IDS lo sube según la temperatura real del chip." + (if (now.isNotBlank()) " Ahora: $now." else "")
+            "Máx" -> "Al máximo (Sports de AYN)."
+            else -> "Tu curva, editable en Consola › Ventilador."
+        }, 14.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
+    }
+}
+
+/** Menú de carga: lo que entra ahora, modo, potencia de AYN (9V 2A / 5V 2A) y límite de batería. */
+@Composable
+fun ChargeCard(closable: Boolean, onClose: () -> Unit) {
     val t = LocalTok.current
     val s by Store.settings.collectAsState()
     val tele by Store.tele.collectAsState()
-    val mode = Device.chargeLimitMode()
+    val states by Device.states.collectAsState()
+    val ayn by com.nikalbazu.ids.core.Ayn.values.collectAsState()
+    val learning by Device.learningPower.collectAsState()
+    val mode = remember(ayn, s.chargeLimit) { Device.chargeLimitMode() }
+    val power = remember(ayn, s.powerVals) { Device.powerMode() }
+    val dps = states["Direct power supply"] == true
     var pct by remember(s.chargeLimit) { mutableIntStateOf(s.chargeLimit.toIntOrNull() ?: 85) }
+    fun f1(x: Float?) = x?.let { String.format(java.util.Locale("es"), "%.1f", it) } ?: "—"
+    val usb = tele.usbV != null && tele.plugged
+    val v = if (usb) tele.usbV else tele.batV
+    val a = if (usb) tele.usbA else tele.batA
+    val w = if (v != null && a != null) v * a else tele.watts
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Ico.LIMIT, t.v[1], 24.dp)
             Spacer(Modifier.width(10.dp))
-            T("Límite de carga", 18.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
+            T("Carga", 18.sp, FontWeight.ExtraBold, modifier = Modifier.weight(1f), maxLines = 1)
             if (closable) Pill("Cerrar", false, Modifier.width(110.dp), 42.dp, 14.5.sp, onClose)
         }
-        @Composable
-        fun Opt(id: String, title: String, hint: String) {
-            val sel = if (id == "cu") mode.toIntOrNull() != null else mode == id
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel) t.sel.copy(alpha = 0.18f) else t.track)
-                    .border(if (sel) 2.dp else 1.dp, if (sel) t.sel else t.line, RoundedCornerShape(16.dp))
-                    .tap { Device.setChargeLimit(if (id == "cu") pct.toString() else id) }.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(Modifier.size(20.dp).clip(CircleShape).background(if (sel) t.sel else Color.Transparent).border(2.dp, if (sel) t.sel else t.mu, CircleShape))
-                Column(Modifier.weight(1f)) {
-                    T(title, 16.5.sp, FontWeight.Bold, maxLines = 1)
-                    T(hint, 13.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("Voltaje" to "${f1(v)} V", "Corriente" to "${f1(a)} A", "Potencia" to "${f1(w)} W", "Batería" to "${tele.batteryC?.toInt() ?: "—"} °C").forEach { (k, x) ->
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(t.track).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    T(k, 13.sp, FontWeight.Medium, t.mu, maxLines = 1)
+                    T(x, 19.sp, FontWeight.ExtraBold, num = true, maxLines = 1)
                 }
             }
         }
-        Opt("off", "Apagado", "Carga normal hasta 100 %.")
-        Opt("80", "80 % (de AYN)", "El límite que trae la Thor de fábrica.")
-        Opt("cu", "Personalizado · $pct %", "Al llegar, la consola sigue enchufada pero deja de cargar la batería (usa la carga directa).")
-        StepBar("Límite personalizado · $pct %", (pct - 50) / 45f, t.v[1].copy(alpha = 0.45f), height = 48.dp,
-            onMinus = {}, onPlus = {},
-            onSlide = { f -> pct = (50 + (f * 45 / 5).toInt() * 5).coerceIn(50, 95) },
-            onRelease = { Device.setChargeLimit(pct.toString()) })
-        val st = if (tele.plugged) (if (tele.charging) "Enchufada · cargando" else "Enchufada · sin cargar") else "Sin enchufar"
-        T("Ahora: ${tele.batteryPct} % · $st", 14.5.sp, FontWeight.Medium, t.mu, maxLines = 1)
+        val st = if (!tele.plugged) "Sin enchufar" else if (dps) "Enchufada · sin cargar la batería (usa el cargador directo)" else if (tele.charging) "Enchufada · cargando" else "Enchufada · sin cargar"
+        T("${tele.batteryPct} % · $st" + if (usb) " · datos de la entrada USB" else " · datos de la batería", 14.sp, FontWeight.Medium, t.mu, maxLines = 2)
+
+        T("Modo", 15.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+        SegRow(listOf("Normal", "Carga directa"), if (dps) "Carga directa" else "Normal", height = 46.dp) { o ->
+            if ((o == "Carga directa") != dps) Device.toggle("Direct power supply")
+        }
+
+        T("Potencia de carga (de AYN)", 15.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+        SegRow(Device.POWER, learning ?: power, height = 46.dp) { Device.setPower(it) }
+        val lp = learning
+        if (lp != null) Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(t.sel.copy(alpha = 0.15f)).border(1.dp, t.sel, RoundedCornerShape(14.dp)).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            T("Para aprender «$lp»: abre el menú de carga de AYN (barra de notificaciones o Ajustes de AYN) y elige «$lp». IDS lo anota solo, una única vez.",
+                14.sp, FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 4)
+            Pill("Cancelar", false, Modifier.width(110.dp), 42.dp, 14.sp) { Device.cancelLearnPower() }
+        } else {
+            val missing = Device.POWER.filter { it !in s.powerVals }
+            if (missing.isNotEmpty()) T("Por aprender: ${missing.joinToString()}. AYN muestra 9V 2A y 5V 2A cuando la salud de la batería baja de 80 %.",
+                13.5.sp, FontWeight.Medium, t.mu, maxLines = 3)
+        }
+
+        T("Límite de batería", 15.sp, FontWeight.SemiBold, t.mu, maxLines = 1)
+        val limSel = when (mode) { "off" -> "Sin límite"; "80" -> "80 %"; else -> "Personalizado" }
+        SegRow(listOf("Sin límite", "80 %", "Personalizado"), limSel, height = 46.dp) { o ->
+            Device.setChargeLimit(when (o) { "Sin límite" -> "off"; "80 %" -> "80"; else -> pct.toString() })
+        }
+        if (limSel == "Personalizado") {
+            StepBar("Detener la carga en $pct %", (pct - 50) / 45f, t.v[1].copy(alpha = 0.45f), height = 48.dp,
+                onMinus = {}, onPlus = {},
+                onSlide = { f -> pct = (50 + (f * 45 / 5).toInt() * 5).coerceIn(50, 95) },
+                onRelease = { Device.setChargeLimit(pct.toString()) })
+            T("Al llegar, la consola sigue enchufada pero deja de cargar la batería (usa la carga directa).", 13.5.sp, FontWeight.Medium, t.mu, maxLines = 2)
+        }
     }
 }

@@ -330,6 +330,37 @@ object Device {
         }
     }
 
+    // ---- Potencia de carga de AYN (5V 2A / 9V 2A) ----
+    // Se guarda en charging_limit_power_limit. Qué número corresponde a cada opción se APRENDE de la consola:
+    // el usuario la elige una vez en el menú de carga de AYN y IDS anota el valor (así no se adivina).
+    val POWER = listOf("Sin límite", "9V 2A", "5V 2A")
+    val learningPower = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private var powerBaseline: String? = null
+
+    fun powerMode(): String? {
+        val v = com.nikalbazu.ids.core.Ayn.values.value["charging_limit_power_limit"] ?: "0"
+        return Store.settings.value.powerVals.entries.firstOrNull { it.value == v }?.key
+    }
+
+    fun setPower(opt: String) {
+        val v = Store.settings.value.powerVals[opt]
+        if (v != null) { putSys("charging_limit_power_limit", v); return }
+        powerBaseline = com.nikalbazu.ids.core.Ayn.values.value["charging_limit_power_limit"] ?: "0"
+        learningPower.value = opt
+    }
+
+    fun cancelLearnPower() { learningPower.value = null }
+
+    private fun checkPowerLearning(a: Map<String, String>) {
+        val opt = learningPower.value ?: return
+        val v = a["charging_limit_power_limit"] ?: return
+        if (v == powerBaseline) return
+        Store.update { it.copy(powerVals = it.powerVals.filterValues { x -> x != v } + (opt to v)) }
+        learningPower.value = null
+        Store.toast("Aprendido: $opt")
+        Store.log("Potencia de carga «$opt» = $v", "Carga")
+    }
+
     // ---- Gatillos y vibración (ajustes reales de AYN) ----
     val TRIG = listOf("Analógico", "Digital", "Ambos")
     fun trigger(): String = com.nikalbazu.ids.core.Ayn.values.value["trigger_input_mode"]?.toIntOrNull()?.let { TRIG.getOrNull(it) } ?: Store.settings.value.trig
@@ -463,6 +494,7 @@ object Device {
 
     /** Si el usuario cambia las luces desde la barra o el panel de AYN, IDS lo adopta en vez de pisarlo. */
     fun onAynChanged(a: Map<String, String>) {
+        checkPowerLearning(a)
         if (!Leds.available || Leds.wroteAt == 0L) return
         if (System.currentTimeMillis() - Leds.wroteAt < 2500) return
         if (Leds.isOurs(a["joystick_led_light_picker_color"], a["joystick_light_enabled"])) return

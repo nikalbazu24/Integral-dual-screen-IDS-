@@ -54,6 +54,7 @@ object Ico {
     const val PLUS = "M12 5v14M5 12h14"
     const val EDIT = "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"
     const val STYLE = "M4 6h16M4 12h10M4 18h6"
+    const val FAN = "M12 12a1.5 1.5 0 1 0 0 .01M12 10.5c-.5-3 .5-7 3-7 3 0 2.5 4-3 7zM13.5 12c3-.5 7 .5 7 3 0 3-4 2.5-7-3zM12 13.5c.5 3-.5 7-3 7-3 0-2.5-4 3-7zM10.5 12c-3 .5-7-.5-7-3 0-3 4-2.5 7 3z"
     const val BTN = "M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z"
 }
 

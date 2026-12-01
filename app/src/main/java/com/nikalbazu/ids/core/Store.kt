@@ -61,7 +61,9 @@ data class Settings(
     val vib: Int = 60,
     val deadZone: Int = 10,
     /** Botones del panel rápido (Accesos), en orden. */
-    val quick: List<String> = listOf("dps", "land", "shot", "ram", "save", "keep", "lim"),
+    val quick: List<String> = listOf("dps", "fan", "lim", "shot", "ram", "save", "keep", "land"),
+    /** Valores que AYN guarda en charging_limit_power_limit para cada opción (aprendidos de la consola). */
+    val powerVals: Map<String, String> = mapOf("Sin límite" to "0"),
     /** Límite de carga: "off", "80" (el de AYN) o un número (50–95) que IDS cumple con carga directa. */
     val chargeLimit: String = "off",
     /** IDS encendió la carga directa por el límite personalizado (para apagarla solo él). */
@@ -109,6 +111,11 @@ data class Tele(
     val charging: Boolean = false,
     /** Enchufada (aunque no esté cargando, por ejemplo con carga directa). */
     val plugged: Boolean = false,
+    /** Batería: voltaje (V) y corriente (A, sin signo). Entrada USB del cargador si el sistema la entrega. */
+    val batV: Float? = null,
+    val batA: Float? = null,
+    val usbV: Float? = null,
+    val usbA: Float? = null,
     val watts: Float? = null,
     val minutesLeft: Int? = null,
     val cpuCur: Map<String, Int> = emptyMap(),
@@ -275,7 +282,7 @@ object Store {
         put("automation", JSONArray(s.automation.toList())); put("toggles", JSONArray(s.toggles.toList()))
         put("ledL", s.ledL); put("ledR", s.ledR); put("ledSame", s.ledSame); put("effect", s.effect)
         put("ledBright", s.ledBright); put("curve", JSONArray(s.curve)); put("trig", s.trig); put("vib", s.vib)
-        put("deadZone", s.deadZone); put("quick", JSONArray(s.quick)); put("chargeLimit", s.chargeLimit); put("limitOwns", s.limitOwns); put("battery", JSONArray(s.battery.toList())); put("notes", s.notes)
+        put("deadZone", s.deadZone); put("quick", JSONArray(s.quick)); put("quickFan", true); put("powerVals", JSONArray(s.powerVals.map { (k, v) -> "$k=$v" })); put("chargeLimit", s.chargeLimit); put("limitOwns", s.limitOwns); put("battery", JSONArray(s.battery.toList())); put("notes", s.notes)
         put("aynKey", s.aynKey); put("replaceStock", s.replaceStock); put("bottomDisplay", s.bottomDisplay)
         put("favorites", JSONArray(s.favorites)); put("timerMin", s.timerMin)
         val g = JSONObject()
@@ -336,7 +343,8 @@ object Store {
             ledL = o.optLong("ledL", d.ledL), ledR = o.optLong("ledR", d.ledR), ledSame = o.optBoolean("ledSame", d.ledSame),
             effect = o.optString("effect", d.effect), ledBright = o.optInt("ledBright", d.ledBright),
             curve = o.ints("curve") ?: d.curve, trig = o.optString("trig", d.trig), vib = o.optInt("vib", d.vib),
-            deadZone = o.optInt("deadZone", d.deadZone), quick = o.strings("quick") ?: d.quick,
+            deadZone = o.optInt("deadZone", d.deadZone), quick = (o.strings("quick") ?: d.quick).let { q -> if (o.has("quickFan") || "fan" in q) q else q.toMutableList().also { it.add((q.indexOf("dps") + 1).coerceAtMost(q.size), "fan") } },
+            powerVals = o.strings("powerVals")?.mapNotNull { it.split('=', limit = 2).takeIf { p -> p.size == 2 }?.let { p -> p[0] to p[1] } }?.toMap() ?: d.powerVals,
             chargeLimit = o.optString("chargeLimit", d.chargeLimit), limitOwns = o.optBoolean("limitOwns", d.limitOwns), battery = o.strings("battery")?.toSet() ?: d.battery,
             notes = o.optString("notes", d.notes), aynKey = o.optString("aynKey", d.aynKey),
             replaceStock = o.optBoolean("replaceStock", d.replaceStock), bottomDisplay = o.optInt("bottomDisplay", d.bottomDisplay),

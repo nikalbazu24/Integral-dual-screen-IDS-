@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=25
+VERSION=26
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -392,6 +392,8 @@ telemetry() {
         echo "cur$p=$(cat $c/scaling_cur_freq 2>/dev/null)"
         echo "max$p=$(cat $c/scaling_max_freq 2>/dev/null)"
       done
+      echo "usbv=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null)"
+      echo "usbi=$(cat /sys/class/power_supply/usb/input_current_now 2>/dev/null || cat /sys/class/power_supply/usb/current_now 2>/dev/null)"
       echo "gpu=$(cat /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null)"
       echo "gpumax=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)"
       echo "gpuload=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null | tr -d ' %')"
