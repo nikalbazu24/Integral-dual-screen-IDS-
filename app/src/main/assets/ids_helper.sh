@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=21
+VERSION=22
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -222,33 +222,60 @@ led_set() { # lado r g b brillo
   done
 }
 
-# Luces de los sticks: las aplica el sistema de AYN al cambiar estos ajustes.
-# Se escriben SIEMPRE los tres (sin recordar lo último enviado): si el valor es igual, Android lo ignora solo,
-# y así nunca se queda pegado cuando el color o el encendido se cambiaron desde la barra o el panel de AYN.
-lights_set() { # encendido colorIzq colorDer brillo%
-  if [ "$1" = 0 ]; then settings put system joystick_light_enabled "0,0"; return; fi
-  settings put system joystick_led_light_picker_color "#ff$2,#ff$3"
-  if [ "$4" -ge 100 ]; then bf="1.0"; else bf=$(printf '0.%02d' "$4"); fi
-  settings put system led_light_brightness_percent "$bf"
-  settings put system joystick_light_enabled "1,1"
+# ---- Luces de los sticks ----
+# Se escriben DIRECTO en el chip de luces de la Thor (SN3112, uno por stick, 2 zonas cada uno), igual que DuoFrost:
+#   echo "zona-R:G:B:255" > /sys/class/sn3112l/led/brightness   (l = izquierdo, r = derecho; zona 1 y 2)
+# La Thor ignora el 4.º número, así que el brillo se aplica bajando R, G y B.
+# Además se guardan los ajustes de AYN (color/encendido/brillo) para que la barra y el panel de AYN muestren lo mismo,
+# pero ya no dependemos de que AYN los aplique (eso fallaba a ratos).
+SNL=/sys/class/sn3112l/led/brightness
+SNR=/sys/class/sn3112r/led/brightness
+HW=""        # último estado pedido: "colorIzq colorDer brillo" (o "off")
+HWRE=0       # vueltas del ciclo que faltan para volver a escribirlo (por si AYN lo pisa justo después)
+
+hexc() { # RRGGBB brillo% -> "R:G:B" ya con el brillo aplicado
+  h="$1"
+  r=$((16#$(echo "$h" | cut -c1-2))); g=$((16#$(echo "$h" | cut -c3-4))); b=$((16#$(echo "$h" | cut -c5-6)))
+  echo "$((r * $2 / 100)):$((g * $2 / 100)):$((b * $2 / 100))"
+}
+hw_raw() { # "R:G:B" izq, "R:G:B" der
+  echo "1-$1:255" > $SNL 2>/dev/null; echo "2-$1:255" > $SNL 2>/dev/null
+  echo "1-$2:255" > $SNR 2>/dev/null; echo "2-$2:255" > $SNR 2>/dev/null
+}
+hw_apply() { # colorIzq colorDer brillo%   o   off
+  if [ "$1" = off ]; then hw_raw 0:0:0 0:0:0; else hw_raw "$(hexc "$1" "$3")" "$(hexc "$2" "$3")"; fi
 }
 
-# Detiene el efecto animado (respirar/arcoíris). Mata también el "settings put" que esté a medio camino
-# y espera un poco, para que ese último color viejo no pise al nuevo.
+lights_set() { # encendido colorIzq colorDer brillo%
+  if [ "$1" = 0 ]; then
+    HW=off; hw_apply off
+    settings put system joystick_light_enabled "0,0"
+  else
+    HW="$2 $3 $4"; hw_apply $HW
+    settings put system joystick_led_light_picker_color "#ff$2,#ff$3"
+    if [ "$4" -ge 100 ]; then bf="1.0"; else bf=$(printf '0.%02d' "$4"); fi
+    settings put system led_light_brightness_percent "$bf"
+    settings put system joystick_light_enabled "1,1"
+  fi
+  hw_apply $HW   # de nuevo, por si AYN reaccionó a los ajustes y escribió su versión encima
+  HWRE=8         # y una vez más en ~1,2 s
+}
+
+# Detiene el efecto animado (respirar/arcoíris).
 FXP=""
 fx_stop() {
   [ -n "$FXP" ] || return
-  pkill -P "$FXP" 2>/dev/null
   kill "$FXP" 2>/dev/null
   wait "$FXP" 2>/dev/null
   FXP=""
-  sleep 0.35
 }
 
 diag() {
   {
     echo "# luces: $LEDS"
     for l in $LEDS; do echo "$(basename $l): $(ls $l | tr '\n' ' ')"; done
+    echo "# chip de luces SN3112"
+    for f in /sys/class/sn3112l /sys/class/sn3112r; do echo "$f: $(ls $f/led 2>&1 | tr '\n' ' ') brillo=$(cat $f/led/brightness 2>&1)"; done
     echo "# ajustes del sistema relacionados"
     settings list system 2>/dev/null | grep -iE 'led|light|rgb|joy|stick|lamp|ring'
     settings list global 2>/dev/null | grep -iE 'led|light|rgb|joy|stick|lamp|ring'
@@ -495,17 +522,16 @@ run() {
       fx_stop; lights_set "$a" "$b" "$c" "$d";;
     fxb)
       case "$a" in *[!0-9A-Fa-f]*|'') return;; esac
-      fx_stop; lights_set 1 "$a" "$a" "$b"
-      r=$((16#${a%????})); g=$((16#$(echo $a | cut -c3-4))); bl=$((16#${a#????}))
-      ( while true; do for k in 100 85 68 52 38 28 38 52 68 85; do
-          settings put system joystick_led_light_picker_color "$(printf '#ff%02X%02X%02X,#ff%02X%02X%02X' $((r*k/100)) $((g*k/100)) $((bl*k/100)) $((r*k/100)) $((g*k/100)) $((bl*k/100)))"
-          sleep 0.3; done; done ) &
+      num "$b" || return
+      fx_stop; lights_set 1 "$a" "$a" "$b"; HW=""; HWRE=0
+      ( while true; do for k in 100 94 86 76 65 54 44 36 30 27 30 36 44 54 65 76 86 94; do
+          c=$(hexc "$a" $((b * k / 100))); hw_raw "$c" "$c"; sleep 0.09; done; done ) &
       FXP=$!;;
     fxr)
       num "$a" || return
-      fx_stop; lights_set 1 FF0000 FF0000 "$a"
-      ( while true; do for col in FF0000 FF6E00 FFDC00 5AFF00 00FFA0 00A0FF 3C00FF C800FF FF008C; do
-          settings put system joystick_led_light_picker_color "#ff$col,#ff$col"; sleep 0.5; done; done ) &
+      fx_stop; lights_set 1 FF0000 FF0000 "$a"; HW=""; HWRE=0
+      ( while true; do for col in FF0000 FF4000 FF8000 FFC000 FFFF00 80FF00 00FF00 00FF80 00FFFF 0080FF 0000FF 8000FF FF00FF FF0080; do
+          c=$(hexc $col "$a"); hw_raw "$c" "$c"; sleep 0.18; done; done ) &
       FXP=$!;;
     dbright)
       num "$a" && num "$b" || return
@@ -641,6 +667,7 @@ while true; do
     while read -r c1 c2 c3 c4 c5 c6; do run "$c1" "$c2" "$c3" "$c4" "$c5" "$c6"; done < "$f"
     rm -f "$f"
   done
+  if [ "$HWRE" -gt 0 ]; then HWRE=$((HWRE - 1)); [ "$HWRE" -eq 0 ] && [ -n "$HW" ] && hw_apply $HW; fi
   if [ -f "$D/panel.on" ]; then
     [ $((n % 7)) -eq 0 ] && telemetry
   else
