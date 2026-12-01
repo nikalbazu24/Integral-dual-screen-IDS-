@@ -34,7 +34,7 @@ object Device {
         lastSet = System.currentTimeMillis()
         Store.update { it.copy(fan = mode) }
         if (mode == "Inteligente") { smartLevel = -1; smartTick(Store.tele.value.socC) }
-        else { Store.fanNow.value = ""; FAN[mode]?.let { Helper.send("ayn fan_mode $it") } }
+        else { Store.fanNow.value = ""; FAN[mode]?.let { putSys("fan_mode", it.toString()) } }
     }
 
     // ---- Ventilador inteligente: sube solo cuando el chip se calienta ----
@@ -62,7 +62,7 @@ object Device {
         if (next != smartLevel) {
             val first = smartLevel < 0
             smartLevel = next
-            Helper.send("ayn fan_mode ${SMART[next].second}")
+            putSys("fan_mode", SMART[next].second.toString())
             if (!first) Store.log("Chip a ${c.toInt()} °C → ventilador en ${SMART[next].first}", "Ventilador")
         }
         Store.fanNow.value = SMART[smartLevel].first
@@ -71,12 +71,13 @@ object Device {
     fun setPerf(mode: String) {
         lastSet = System.currentTimeMillis()
         Store.update { it.copy(perf = mode) }
-        PERF[mode]?.let { Helper.send("ayn performance_mode $it") }
+        PERF[mode]?.let { putSys("performance_mode", it.toString()) } // al instante, sin la fila del ayudante
     }
 
     fun setHz(mode: String) {
         Store.update { it.copy(hz = mode) }
-        Helper.send("hz " + if (mode.startsWith("60")) 60 else 120)
+        val hz = if (mode.startsWith("60")) 60 else 120
+        if (!PServer.oneway("settings put system peak_refresh_rate $hz.0;settings put system min_refresh_rate $hz.0")) Helper.send("hz $hz")
     }
 
     /** Lee los modos actuales que guarda el sistema de AYN. */

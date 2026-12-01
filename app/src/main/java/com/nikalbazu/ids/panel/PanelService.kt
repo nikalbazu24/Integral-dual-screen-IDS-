@@ -331,7 +331,7 @@ class PanelService : Service() {
             val fanName = mapOf("0" to "Apagado", "1" to "Silencio", "4" to "Auto", "5" to "Máx", "6" to "Personalizado")[ayn["fan_mode"]]
             val perfName = ayn["performance_mode"]?.toIntOrNull()?.let { Device.PERF_NAMES.getOrNull(it) }
             val cur = Store.settings.value
-            if (System.currentTimeMillis() - Device.lastSet > 3000 && ((fanName != null && cur.fan != "Inteligente" && fanName != cur.fan) || (perfName != null && perfName != cur.perf)))
+            if (System.currentTimeMillis() - Device.lastSet > 6000 && ((fanName != null && cur.fan != "Inteligente" && fanName != cur.fan) || (perfName != null && perfName != cur.perf)))
                 Store.update { it.copy(fan = if (it.fan == "Inteligente" || fanName == null) it.fan else fanName, perf = perfName ?: it.perf) }
         }
         Device.chargeTick(pct, plugged)

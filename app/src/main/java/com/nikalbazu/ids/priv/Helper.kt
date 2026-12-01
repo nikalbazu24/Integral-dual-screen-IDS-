@@ -17,7 +17,7 @@ object Helper {
     private lateinit var ctx: Context
     private var lastLaunch = 0L
     var method: String = "ninguno"; private set
-    private const val VERSION = "27"
+    private const val VERSION = "28"
     /** Se llama cuando se (re)inicia el ayudante: un ayudante nuevo no sabe qué luces/efecto había. */
     var onLaunch: (() -> Unit)? = null
     private var lastKeyMtime = 0L

@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=27
+VERSION=28
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -118,9 +118,10 @@ unblockperm() { rm -f "$D/perm.on" "$D/hide.on"; unblock; rm -f "$D/block.txt"; 
 # Mantiene el bloqueo si el sistema intentó reactivar o mantener vivo el proceso del panel de AYN.
 keep_blocked() {
   [ -f "$D/block.on" ] || return
+  en=$(pm list packages -e 2>/dev/null)   # una sola consulta (antes era una por cada app: muy pesado)
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
-    if pm list packages -e 2>/dev/null | grep -qx "package:$k"; then
+    if echo "$en" | grep -qx "package:$k"; then
       pm disable-user --user 0 "$k" >/dev/null 2>&1
       pm disable "$k" >/dev/null 2>&1
       cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
@@ -381,12 +382,13 @@ telemetry() {
     echo "v=$VERSION"
     echo "t=$(date +%s)"
     echo "soc=$(soc_temp)"
-    [ $((THN % 5)) -eq 0 ] && thermal; THN=$((THN + 1))
+    [ $((THN % 12)) -eq 0 ] && thermal; THN=$((THN + 1))
     for kv in $TH $THR; do case "$kv" in *=?*) echo "$kv";; esac; done
     echo "hw0=$HW0"; echo "hw3=$HW3"; echo "hw7=$HW7"
     echo "bl=$BL_LIST"; echo "leds=$LED_LIST"
     if [ "$full" = 1 ]; then
-      echo "fps=$(read_fps)"
+      # FPS cada ~3 s: dumpsys SurfaceFlinger le pide datos al proceso que dibuja el juego (puede dar tirones)
+      [ $((THN % 3)) -eq 1 ] && FPSV=$(read_fps); echo "fps=$FPSV"
       for p in 0 3 7; do
         c=/sys/devices/system/cpu/cpufreq/policy$p
         echo "cur$p=$(cat $c/scaling_cur_freq 2>/dev/null)"
@@ -707,13 +709,14 @@ HB=$!
 
 miss=0
 n=0
+FPSV=""
 while true; do
-  if [ $((n % 7)) -eq 0 ]; then
+  if [ $((n % 20)) -eq 0 ]; then   # ~3 s
     if pidof $PKG >/dev/null 2>&1; then miss=0; else miss=$((miss+1)); fi
-    [ $miss -ge 20 ] && cleanup
+    [ $miss -ge 7 ] && cleanup
     keep_frozen
   fi
-  [ $((n % 60)) -eq 5 ] && keep_blocked
+  [ $((n % 400)) -eq 5 ] && keep_blocked   # ~1 min (antes ~9 s)
   for f in "$D"/cmd_*; do
     [ -f "$f" ] || continue
     while read -r c1 c2 c3 c4 c5 c6; do run "$c1" "$c2" "$c3" "$c4" "$c5" "$c6"; done < "$f"
@@ -721,9 +724,9 @@ while true; do
   done
   if [ "$HWRE" -gt 0 ]; then HWRE=$((HWRE - 1)); [ "$HWRE" -eq 0 ] && [ -n "$HW" ] && hw_apply $HW; fi
   if [ -f "$D/panel.on" ]; then
-    [ $((n % 7)) -eq 0 ] && telemetry
+    [ $((n % 10)) -eq 0 ] && telemetry   # ~1,5 s
   else
-    [ $((n % 26)) -eq 0 ] && telemetry
+    [ $((n % 40)) -eq 0 ] && telemetry   # ~6 s
   fi
   n=$((n+1))
   sleep 0.15
