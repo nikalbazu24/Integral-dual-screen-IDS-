@@ -119,7 +119,42 @@ object Updater {
         if (!Helper.alive()) { status.value = "$tag descargada · falta conexión con el sistema"; return }
         pending.value = null
         status.value = "Instalando $tag…"
+        File(Helper.folder, "update.log").delete()
         Helper.send("selfupdate")
+        watch(tag)
+    }
+
+    /**
+     * Vigila la instalación: si va bien, Android cierra y reabre IDS solo. Si falla o no responde,
+     * lo dice (antes quedaba "Instalando…" para siempre) y deja la copia en Descargas › IDS.
+     */
+    private fun watch(tag: String) = Thread {
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < 180_000) {
+            Thread.sleep(2000)
+            val log = lastInstallLog()
+            if (log.contains("fin rc=") && !log.contains("Success")) {
+                val why = log.lines().firstOrNull { it.contains("Failure") || it.contains("Error") || it.contains("Exception") }
+                    ?.substringAfter("[")?.substringBefore("]")?.take(80)
+                status.value = "No se pudo instalar $tag" + (why?.let { ": $it" } ?: "") + ". Instálala a mano (Descargas › IDS)."
+                manual.value = true
+                ErrorReporter.report("Updater.install", Exception("Instalación falló: ${log.take(400)}"))
+                return@Thread
+            }
+            if (!Helper.alive() && System.currentTimeMillis() - start > 30_000 && log.isEmpty()) break
+        }
+        if (status.value.startsWith("Instalando")) {
+            status.value = "La instalación de $tag no respondió. Instálala a mano (Descargas › IDS o Releases)."
+            manual.value = true
+        }
+    }.apply { isDaemon = true }.start()
+
+    /** Hay que instalar a mano (se muestra el botón para abrir Releases). */
+    val manual = MutableStateFlow(false)
+
+    fun openReleases(ctx: Context) = runCatching {
+        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("https://github.com/${BuildConfig.REPO}/releases/latest")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Resultado de la última instalación. */

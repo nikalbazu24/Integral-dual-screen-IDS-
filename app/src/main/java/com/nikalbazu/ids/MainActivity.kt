@@ -317,7 +317,11 @@ private fun Setup() {
                         val official = remember { com.nikalbazu.ids.core.Updater.official(ctx) }
                         T("Actualizaciones", 19.sp, FontWeight.ExtraBold)
                         T("v${com.nikalbazu.ids.core.Updater.version()} · " + (if (official) "firma oficial ✓" else "firma de prueba"), 15.5.sp, FontWeight.Bold)
-                        T(upd, 14.sp, FontWeight.Medium, t.mu, maxLines = 2)
+                        T(upd, 14.sp, FontWeight.Medium, t.mu, maxLines = 3)
+                        val manual by com.nikalbazu.ids.core.Updater.manual.collectAsState()
+                        if (manual) Pill("Abrir Releases para instalar a mano", false, Modifier.fillMaxWidth(), 44.dp, 14.5.sp) {
+                            com.nikalbazu.ids.core.Updater.openReleases(ctx)
+                        }
                         val log = remember(tick) { com.nikalbazu.ids.core.Updater.lastInstallLog() }
                         if (log.contains("INCOMPATIBLE") || log.contains("SIGNATURE")) {
                             T("Firma distinta: restaura el panel de AYN, desinstala IDS una vez e instala la versión oficial desde Releases.", 14.sp, FontWeight.SemiBold, t.v[0], maxLines = 3)

@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=24
+VERSION=25
 
 [ -d "$D" ] || exit 1
 if [ -f "$D/helper.pid" ]; then
@@ -503,13 +503,24 @@ run() {
     hidestock) hide_stock;;
     selfupdate)
       [ -f "$D/update.apk" ] || return
-      ( cp "$D/update.apk" /data/local/tmp/ids_upd.apk 2>/dev/null
+      # Instala con tiempo máximo (antes podía quedarse esperando para siempre) y deja registro paso a paso.
+      ( L="$D/update.log"
+        echo "inicio $(date +%s)" > "$L"; own "$L"
+        cp "$D/update.apk" /data/local/tmp/ids_upd.apk 2>>"$L"
         chmod 644 /data/local/tmp/ids_upd.apk 2>/dev/null
-        if ! pm install -r -g /data/local/tmp/ids_upd.apk > "$D/update.log" 2>&1; then
-          sz=$(stat -c %s /data/local/tmp/ids_upd.apk 2>/dev/null || stat -c %s "$D/update.apk")
-          pm install -r -S "$sz" < "$D/update.apk" >> "$D/update.log" 2>&1
+        timeout 120 pm install -r -g /data/local/tmp/ids_upd.apk >> "$L" 2>&1; rc=$?
+        if [ $rc -ne 0 ]; then
+          echo "intento2 (rc=$rc)" >> "$L"
+          sz=$(stat -c %s "$D/update.apk")
+          timeout 120 pm install -r -S "$sz" < "$D/update.apk" >> "$L" 2>&1; rc=$?
         fi
-        own "$D/update.log"
+        echo "fin rc=$rc" >> "$L"
+        if [ $rc -ne 0 ]; then
+          # Queda una copia en Descargas para instalarla a mano
+          mkdir -p /data/media/0/Download/IDS
+          cp "$D/update.apk" /data/media/0/Download/IDS/IDS-actualizacion.apk && chmod 666 /data/media/0/Download/IDS/IDS-actualizacion.apk
+        fi
+        own "$L"
         rm -f /data/local/tmp/ids_upd.apk "$D/update.apk"
         sleep 1
         am start-foreground-service -n $PKG/.panel.PanelService >/dev/null 2>&1 ) </dev/null >/dev/null 2>&1 &;;
