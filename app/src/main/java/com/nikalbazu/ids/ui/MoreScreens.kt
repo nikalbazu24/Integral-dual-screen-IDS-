@@ -281,7 +281,7 @@ fun ConsolaScreen() {
                                 ColorWheel(live, Modifier.size(180.dp)) { c, final ->
                                     live = c
                                     val now = System.currentTimeMillis()
-                                    if (final || now - lastSent > 350) {
+                                    if (final || now - lastSent > 100) {
                                         lastSent = now
                                         val keepV = FloatArray(3).also { android.graphics.Color.colorToHSV((cur and 0xFFFFFF).toInt() or 0xFF000000.toInt(), it) }[2].coerceAtLeast(0.05f)
                                         val ph = FloatArray(3).also { android.graphics.Color.colorToHSV(c.toArgb(), it) }

@@ -40,6 +40,30 @@ object PServer {
         }
     }
 
+    @Volatile private var cached: IBinder? = null
+    private fun binder(): IBinder? = cached?.takeIf { it.isBinderAlive } ?: service()?.also { cached = it }
+
+    /**
+     * Orden rápida sin esperar respuesta (igual que DuoFrost para las luces). Máximo 255 bytes.
+     * No bloquea: sirve para escribir muchas veces por segundo.
+     */
+    fun oneway(command: String): Boolean {
+        if (command.isBlank() || command.toByteArray(Charsets.UTF_8).size > 255) return false
+        val b = binder() ?: return false
+        val req = Parcel.obtain()
+        return try {
+            req.writeInt(2)
+            req.writeString(command)
+            req.writeString("1")
+            b.transact(0, req, null, IBinder.FLAG_ONEWAY)
+        } catch (_: Throwable) {
+            cached = null
+            false
+        } finally {
+            req.recycle()
+        }
+    }
+
     /** Alternativa para consolas con root. */
     fun launchWithSu(command: String): Boolean = runCatching {
         val p = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()

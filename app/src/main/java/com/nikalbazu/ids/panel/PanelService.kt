@@ -153,7 +153,7 @@ class PanelService : Service() {
 
     private fun loops() {
         // Cualquier cambio de AYN (barra, panel de AYN) se refleja al instante en los botones
-        scope.launch { com.nikalbazu.ids.core.Ayn.values.collect { Device.refreshStates() } }
+        scope.launch { com.nikalbazu.ids.core.Ayn.values.collect { Device.refreshStates(); Device.onAynChanged(it) } }
         // Botón AYN: respuesta rápida (50 ms)
         scope.launch {
             while (isActive) {

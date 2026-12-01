@@ -336,10 +336,43 @@ object Device {
     /** Aplica color, brillo y efecto a los anillos de los sticks. */
     private fun hex6(c: Long) = String.format("%06X", c and 0xFFFFFF)
 
+    private var ledsTookOver = false
+
+    /** Si el usuario cambia las luces desde la barra o el panel de AYN, IDS lo adopta en vez de pisarlo. */
+    fun onAynChanged(a: Map<String, String>) {
+        if (!Leds.available || Leds.wroteAt == 0L) return
+        if (System.currentTimeMillis() - Leds.wroteAt < 2500) return
+        if (Leds.isOurs(a["joystick_led_light_picker_color"], a["joystick_light_enabled"])) return
+        syncLedsFromSystem(force = true)
+        applyLeds()
+    }
+
     /** Luces de los sticks: se aplican con los mismos ajustes que usa AYN (también los ve la barra de notificaciones). */
     fun applyLeds() {
         val s = Store.settings.value
         val br = s.ledBright.coerceIn(1, 100)
+        if (Leds.available) {
+            val cl = (s.ledL and 0xFFFFFF).toInt(); val cr = ((if (s.ledSame) s.ledL else s.ledR) and 0xFFFFFF).toInt()
+            if (!ledsTookOver) { ledsTookOver = true; Helper.send("fxoff") } // por si quedó un efecto del ayudante viejo
+            Leds.set(when (s.effect) {
+                "Apagadas" -> Leds.Target(false, cl, cr, br)
+                "Respirar" -> Leds.Target(true, cl, cl, br, Leds.RESPIRAR)
+                "Arcoíris" -> Leds.Target(true, cl, cl, br, Leds.ARCOIRIS)
+                "Según batería" -> {
+                    val p = Store.tele.value.batteryPct.coerceIn(0, 100)
+                    val c = ((255 - p * 255 / 100) shl 16) or ((p * 255 / 100) shl 8) or 0x28
+                    Leds.Target(true, c, c, br)
+                }
+                "Según temperatura" -> {
+                    val k = (((Store.tele.value.socC ?: 40f).coerceIn(30f, 85f) - 30f) / 55f * 255).toInt()
+                    val c = (k shl 16) or ((200 - k * 200 / 255) shl 8) or (255 - k)
+                    Leds.Target(true, c, c, br)
+                }
+                else -> Leds.Target(true, cl, cr, br)
+            })
+            return
+        }
+        // Sin el servicio de la Thor (consolas con root): por el ayudante, como antes
         val l = hex6(s.ledL); val r = hex6(if (s.ledSame) s.ledL else s.ledR)
         when (s.effect) {
             "Apagadas" -> Helper.send("lights 0 000000 000000 0")
@@ -360,10 +393,10 @@ object Device {
     }
 
     /** Lee lo que tiene AYN guardado (color, brillo, encendido) para que IDS parta igual que la consola. */
-    fun syncLedsFromSystem() {
+    fun syncLedsFromSystem(force: Boolean = false) {
         val a = com.nikalbazu.ids.core.Ayn.values.value
         // Con respirar/arcoíris el color guardado en el sistema es un paso de la animación, no el elegido.
-        if (Store.settings.value.effect in setOf("Respirar", "Arcoíris")) return
+        if (!force && Store.settings.value.effect in setOf("Respirar", "Arcoíris")) return
         val cols = a["joystick_led_light_picker_color"]?.split(',')?.mapNotNull { c ->
             c.trim().removePrefix("#").takeLast(6).toLongOrNull(16)?.let { 0xFF000000 or it }
         } ?: return
