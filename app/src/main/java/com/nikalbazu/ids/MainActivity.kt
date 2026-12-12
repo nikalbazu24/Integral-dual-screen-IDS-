@@ -190,7 +190,7 @@ private fun Setup() {
                         T(
                             when (s.stockMode) {
                                 "block" -> "Bloquea el overlay y desactiva solo el panel de AYN (sin tocar luces, ventilador, launcher ni teclado) para que IDS mande como predeterminado."
-                                "hide" -> "Deja las apps de AYN activas y cierra su panel al instante cuando presionas el botón AYN."
+                                "hide" -> "Recomendado. Deja las apps de AYN activas y cierra su panel al instante cuando tocas el botón AYN. Mantenerlo apretado sigue apagando la pantalla de abajo."
                                 else -> "El panel original de AYN queda sin cambios."
                             },
                             14.sp, FontWeight.Medium, t.mu, maxLines = 3,

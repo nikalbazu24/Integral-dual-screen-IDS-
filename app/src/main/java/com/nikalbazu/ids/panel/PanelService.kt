@@ -53,6 +53,9 @@ class PanelService : Service() {
                     scope.launch { delay(300); show() }
                 }
             }
+            // Con la pantalla apagada no tiene sentido animar las luces: se pausa y se retoma al despertar
+            if (i.action == Intent.ACTION_SCREEN_OFF) com.nikalbazu.ids.priv.Leds.pause()
+            if (i.action == Intent.ACTION_SCREEN_ON) Device.applyLeds(force = true)
             if ("sleep" !in Store.settings.value.automation) return
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
@@ -71,7 +74,11 @@ class PanelService : Service() {
         instance = this
         startForeground(1, notification())
         host = OverlayHost(this)
-        Helper.onLaunch = { Device.applyLeds() }
+        Helper.onLaunch = {
+            // Un ayudante nuevo no sabe qué efecto de luces ni qué juego había
+            Device.applyLeds(force = true)
+            Store.foreground.value?.let { Helper.send("fg $it") }
+        }
         Helper.ensureRunning()
         com.nikalbazu.ids.core.Ayn.start(this)
         Device.readVendorModes()
@@ -93,7 +100,7 @@ class PanelService : Service() {
         Store.settings.value.aynKey.takeIf { it.isNotBlank() }?.let { Helper.send("aynkey $it") }
         applyStockMode(Store.settings.value.stockMode)
         com.nikalbazu.ids.core.Updater.check(this)
-        lastKeyStamp = Helper.lastKey()?.second
+        lastKeyStamp = Helper.lastKey()?.stamp
         Device.applyLeds()
         Helper.send("diag")
         loops()
@@ -154,30 +161,30 @@ class PanelService : Service() {
     private fun loops() {
         // Cualquier cambio de AYN (barra, panel de AYN) se refleja al instante en los botones
         scope.launch { com.nikalbazu.ids.core.Ayn.values.collect { Device.refreshStates(); Device.onAynChanged(it) } }
-        // Botón AYN: respuesta rápida (50 ms)
+        // Botón AYN: el ayudante ya distingue toque (abre/cierra IDS) de mantener (apaga la pantalla de abajo).
         scope.launch {
             while (isActive) {
                 val k = withContext(Dispatchers.IO) { Helper.lastKey() }
-                if (k != null && k.second != lastKeyStamp) {
-                    lastKeyStamp = k.second
+                if (k != null && k.stamp != lastKeyStamp) {
+                    lastKeyStamp = k.stamp
+                    val aynKey = Store.settings.value.aynKey
                     if (Store.learningKey.value) {
-                        Store.update { it.copy(aynKey = k.first) }
-                        Helper.send("aynkey ${k.first}")
+                        Store.update { it.copy(aynKey = k.code) }
+                        Helper.send("aynkey ${k.code}")
                         Store.learningKey.value = false
-                        Store.toast("Botón guardado: ${k.first}")
+                        Store.toast("Botón guardado: ${k.code}")
                     } else if (Store.learningSetting.value != null) {
                         // Aprendiendo un botón: el botón AYN abre el panel de fábrica, IDS no se mete
-                    } else if (k.first == Store.settings.value.aynKey && k.first.isNotBlank()) {
-                        val st = Store.settings.value
-                        if (Store.detectingStock.value) {
-                            detectStock()
-                        } else {
-                            toggle()
-                            if (st.stockMode != "off") Helper.send("hidestock")
+                    } else if (k.code == aynKey && aynKey.isNotBlank()) {
+                        when (k.kind) {
+                            "hold" -> holdAyn()
+                            "tap" -> tapAyn()
+                            // Ayudante de una versión anterior (solo avisaba al presionar): se trata como toque
+                            else -> { tapAyn(); if (Store.settings.value.stockMode != "off") Helper.send("hidestock") }
                         }
                     }
                 }
-                delay(50)
+                delay(60)
             }
         }
         // Datos en vivo: 1 s con panel abierto, 3 s con panel cerrado para ahorrar CPU y batería mientras juegas
@@ -194,7 +201,7 @@ class PanelService : Service() {
                 ledTick++
                 val fx = Store.settings.value.effect
                 if ((fx == "Según temperatura" && ledTick % 5 == 0) || (fx == "Según batería" && ledTick % 60 == 0)) Device.applyLeds()
-                delay(if (open) 1000L else 3000L)
+                delay(if (open) 1000L else 4000L)
             }
         }
         // App en primer plano → perfil por juego
@@ -204,10 +211,39 @@ class PanelService : Service() {
                 if (fg != null && fg != lastFg && fg != packageName) {
                     lastFg = fg
                     Store.foreground.value = fg
+                    Helper.send("fg $fg") // el ayudante mide los FPS de ESTA app
                     Store.settings.value.games[fg]?.let { Device.applyGameProfile(fg, it) }
                 }
                 delay(3000)
             }
+        }
+    }
+
+    /** Toque del botón AYN: abre o cierra IDS (con la pantalla de abajo "apagada" no hace nada, como en AYN). */
+    private fun tapAyn() {
+        if (Store.bottomOff.value) return
+        if (Store.detectingStock.value) detectStock() else toggle()
+    }
+
+    /** La consola apagó la pantalla de abajo por su cuenta: el próximo "mantener" la enciende ella misma. */
+    private var aynTurnedOff = false
+
+    /**
+     * Mantener el botón AYN: apaga o enciende la pantalla de abajo.
+     * Si la consola la apaga de verdad, IDS no hace nada más. Si no, IDS la deja en negro puro (en OLED eso es
+     * pantalla apagada) e ignora los toques, hasta que vuelvas a mantener el botón.
+     */
+    private fun holdAyn() {
+        if (Store.bottomOff.value) { host?.blackout(false); return }
+        if (aynTurnedOff) { aynTurnedOff = false; return }
+        host?.hide()
+        scope.launch {
+            delay(700)
+            val off = runCatching {
+                getSystemService(android.hardware.display.DisplayManager::class.java)
+                    .getDisplay(host?.displayId ?: Device.bottomDisplayId())?.state == android.view.Display.STATE_OFF
+            }.getOrDefault(false)
+            if (off) aynTurnedOff = true else host?.blackout(true)
         }
     }
 
@@ -291,10 +327,12 @@ class PanelService : Service() {
         fun c(k: String) = fl(k)?.takeIf { it in 1f..150f }
         val soc = c("th_cpu") ?: i("soc")?.takeIf { it > 0 }?.let { if (it > 1000) it / 1000f else it.toFloat() }
         val fpsRaw = fl("fps")?.takeIf { it in 1f..240f }
+        if (fpsRaw != null) lastFpsAt = System.currentTimeMillis()
         val prev = Store.tele.value
         val nextHist = if (fpsRaw != null) (prev.fpsHistory + fpsRaw).takeLast(24) else prev.fpsHistory
         Store.tele.value = prev.copy(
-            fps = fpsRaw ?: prev.fps,
+            // Sin lectura nueva en 3 s (juego cerrado, en pausa): se muestra "—" en vez del último número
+            fps = fpsRaw ?: prev.fps.takeIf { System.currentTimeMillis() - lastFpsAt < 3000 },
             fpsHistory = nextHist,
             socC = soc ?: prev.socC,
             batteryC = tempTenths / 10f,
@@ -351,6 +389,7 @@ class PanelService : Service() {
         if (plugged || pct > 20) warnedAt = 0
     }
     private var warnedAt = 0
+    private var lastFpsAt = 0L
     private var lowApplied = false
     private var ledsSynced = false
     private var ledTick = 0

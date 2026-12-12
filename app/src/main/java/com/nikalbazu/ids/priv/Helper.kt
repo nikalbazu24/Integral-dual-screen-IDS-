@@ -17,11 +17,12 @@ object Helper {
     private lateinit var ctx: Context
     private var lastLaunch = 0L
     var method: String = "ninguno"; private set
-    private const val VERSION = "28"
+    private const val VERSION = "29"
     /** Se llama cuando se (re)inicia el ayudante: un ayudante nuevo no sabe qué luces/efecto había. */
     var onLaunch: (() -> Unit)? = null
     private var lastKeyMtime = 0L
-    private var lastKeyCached: Pair<String, String>? = null
+    private var lastKeyCached: KeyEvt? = null
+    @Volatile private var verifiedAt = 0L
     /** Todo lo que toca archivos va en segundo plano para que el panel nunca se trabe. */
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "ids-helper").apply { isDaemon = true } }
 
@@ -41,7 +42,9 @@ object Helper {
     }
 
     fun ensureRunning() {
-        if (alive() && readTelemetry()["v"] == VERSION) return
+        val t0 = System.currentTimeMillis()
+        if (t0 - verifiedAt < 4000) return
+        if (alive() && readTelemetry()["v"] == VERSION) { verifiedAt = t0; return }
         val now = System.currentTimeMillis()
         if (now - lastLaunch < 8000) return
         lastLaunch = now
@@ -124,12 +127,21 @@ object Helper {
         }.toMap()
     }.getOrDefault(emptyMap())
 
-    /** Última tecla física vista por el ayudante: (código, marca única). */
-    fun lastKey(): Pair<String, String>? = runCatching {
+    /** Tecla vista por el ayudante. kind: "tap" / "hold" (botón AYN) o "down" (cualquier otra, para aprender). */
+    data class KeyEvt(val code: String, val stamp: String, val kind: String)
+
+    /** Última tecla física vista por el ayudante. Solo lee el archivo si cambió (antes lo leía 20 veces por segundo). */
+    fun lastKey(): KeyEvt? = runCatching {
         val f = File(dir, "key.evt")
-        if (!f.exists()) return null
+        val m = f.lastModified()
+        if (m == 0L) return null
+        // Si no cambió hace rato, se reutiliza lo leído. Recién cambiado se relee siempre (por si el reloj del
+        // archivo es grueso y llegan dos pulsaciones en el mismo segundo).
+        if (m == lastKeyMtime && lastKeyCached != null && System.currentTimeMillis() - m > 3000) return lastKeyCached
         val parts = f.readText().trim().split(" ")
-        if (parts.size >= 2) parts[0] to parts[1] else null
+        val k = if (parts.size >= 2) KeyEvt(parts[0], parts[1], parts.getOrElse(2) { "down" }) else null
+        lastKeyMtime = m; lastKeyCached = k
+        k
     }.getOrNull()
 
     fun statusText(): String = when {

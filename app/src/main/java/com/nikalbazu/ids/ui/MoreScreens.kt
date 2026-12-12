@@ -532,8 +532,8 @@ fun PersonalizarScreen() {
     val s by Store.settings.collectAsState()
     val normSize = if (s.size == "Pequeña") "Compacta" else s.size
     val aynStatus = when (s.stockMode) {
-        "block" -> "Apagado (IDS predeterminado)"
-        "hide" -> "Solo ocultar"
+        "block" -> "Apagado (puede romper el apagado con botón AYN)"
+        "hide" -> "Solo ocultar (recomendado)"
         else -> "Normal"
     }
 

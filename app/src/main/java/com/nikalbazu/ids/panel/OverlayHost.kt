@@ -89,6 +89,7 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
 
     /** Aparece con animación: primero la ventana, luego el contenido entra deslizándose. */
     fun show(): Boolean {
+        if (Store.bottomOff.value) return false
         if (!attach()) return false
         handler.removeCallbacksAndMessages(null)
         view?.visibility = View.VISIBLE
@@ -104,7 +105,31 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
         Helper.send("panel off")
         setFlags(touchable = false, focusable = false)
         handler.removeCallbacksAndMessages(null)
-        handler.postDelayed({ if (!Store.panelVisible.value) view?.visibility = View.GONE }, 210)
+        handler.postDelayed({
+            if (!Store.panelVisible.value && !Store.bottomOff.value) {
+                view?.visibility = View.GONE
+                // Oculto, la ventana queda de 1 px: deja de ocupar memoria de pantalla completa y de pasar por
+                // el compositor en cada cuadro (antes seguía siendo una capa transparente del tamaño de la pantalla).
+                setFlags(touchable = false, focusable = false, full = false)
+            }
+        }, 210)
+    }
+
+    /** Pantalla de abajo en negro puro (OLED = apagada) que ignora los toques. */
+    fun blackout(on: Boolean) {
+        if (on) {
+            if (!attach()) return
+            handler.removeCallbacksAndMessages(null)
+            Store.panelVisible.value = false
+            Store.bottomOff.value = true
+            Helper.send("panel off")
+            view?.visibility = View.VISIBLE
+            setFlags(touchable = true, focusable = false)
+        } else {
+            Store.bottomOff.value = false
+            view?.visibility = View.GONE
+            setFlags(touchable = false, focusable = false, full = false)
+        }
     }
 
     fun toggle(): Boolean = if (Store.panelVisible.value) { hide(); true } else show()
@@ -113,8 +138,10 @@ class OverlayHost(private val base: Context) : LifecycleOwner, SavedStateRegistr
         if (Store.panelVisible.value) setFlags(touchable = true, focusable = focusable)
     }
 
-    private fun setFlags(touchable: Boolean, focusable: Boolean) {
+    private fun setFlags(touchable: Boolean, focusable: Boolean, full: Boolean = true) {
         val p = params ?: return
+        val size = if (full) WindowManager.LayoutParams.MATCH_PARENT else 1
+        p.width = size; p.height = size
         var f = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         if (!touchable) f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         if (!focusable) f = f or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE

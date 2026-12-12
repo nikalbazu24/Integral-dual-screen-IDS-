@@ -8,17 +8,30 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=28
+VERSION=29
 
 [ -d "$D" ] || exit 1
+num() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
+# Cierra por completo el ayudante anterior: él Y sus procesos hijos (vigilante de botones, latido, efectos de luz).
+# Antes solo se cerraba el principal y los hijos quedaban vivos para siempre: se acumulaban cada vez que
+# la consola despertaba y todos reaccionaban al botón AYN.
 if [ -f "$D/helper.pid" ]; then
-  old=$(cat "$D/helper.pid")
-  [ -n "$old" ] && [ "$old" != "$$" ] && kill "$old" 2>/dev/null
+  read -r old < "$D/helper.pid"
+  if num "$old" && [ "$old" != "$$" ]; then
+    pkill -9 -P "$old" 2>/dev/null
+    kill -9 -- -"$old" 2>/dev/null
+    kill -9 "$old" 2>/dev/null
+  fi
 fi
+# Cualquier vigilante de botones o latido huérfano de versiones viejas
+pkill -9 -f "getevent -ql" 2>/dev/null
+for p in $(pgrep -f "ids_helper.sh" 2>/dev/null); do [ "$p" != "$$" ] && kill -9 "$p" 2>/dev/null; done
 echo $$ > "$D/helper.pid"
 
 own() { chown "$U:$U" "$1" 2>/dev/null; chmod 666 "$1" 2>/dev/null; }
-num() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
+# Lee la primera línea de un archivo SIN abrir un proceso nuevo (antes cada "cat" era un proceso: decenas por segundo)
+rd() { RV=""; read -r RV 2>/dev/null < "$1"; }
+now_s() { case "$EPOCHREALTIME" in [0-9]*) echo "${EPOCHREALTIME%%.*}";; *) date +%s;; esac; }
 
 # Lista de paquetes y componentes del panel de fábrica (el conocido + los detectados al presionar el botón AYN)
 stock_list() { echo "$STOCK"; [ -f "$D/stock.list" ] && cat "$D/stock.list"; }
@@ -48,12 +61,12 @@ okcomp() {
   return 1
 }
 
-stock_pids() { for k in $(stock_list | sort -u); do okpkg "$k" && pgrep -f "$k" 2>/dev/null; done; }
+# Procesos EXACTOS del panel de fábrica (antes "pgrep -f" también atrapaba cualquier proceso cuyo texto lo mencionara)
+stock_pids() { for k in $(stock_list | sort -u); do okpkg "$k" && pidof "$k" 2>/dev/null; done; }
 
 kill_stock_pkg() {
   okpkg "$1" || return
   am force-stop "$1" >/dev/null 2>&1
-  pkill -9 -f "$1" >/dev/null 2>&1
 }
 
 block() {
@@ -115,20 +128,18 @@ blockperm() {
 
 unblockperm() { rm -f "$D/perm.on" "$D/hide.on"; unblock; rm -f "$D/block.txt"; }
 
-# Mantiene el bloqueo si el sistema intentó reactivar o mantener vivo el proceso del panel de AYN.
+# Mantiene el bloqueo: solo vuelve a desactivar el panel de AYN si el sistema lo reactivó.
+# Ya NO lo mata cada minuto: si el sistema lo mantiene vivo, matarlo una y otra vez solo hace que se reinicie
+# en un ciclo sin fin (procesos reiniciándose y tirones mientras juegas).
 keep_blocked() {
   [ -f "$D/block.on" ] || return
-  en=$(pm list packages -e 2>/dev/null)   # una sola consulta (antes era una por cada app: muy pesado)
+  en=$(pm list packages -e 2>/dev/null)
   for k in $(stock_list | sort -u); do
     okpkg "$k" || continue
-    if echo "$en" | grep -qx "package:$k"; then
+    case "$en" in *"package:$k"*)
       pm disable-user --user 0 "$k" >/dev/null 2>&1
-      pm disable "$k" >/dev/null 2>&1
-      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-    fi
-    if pidof "$k" >/dev/null 2>&1; then
-      kill_stock_pkg "$k"
-    fi
+      cmd appops set "$k" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1;;
+    esac
   done
 }
 
@@ -180,12 +191,16 @@ cleanup() {
   exit 0
 }
 
-# Lista de sensores de temperatura del chip (se arma una vez)
-ZONES=""
+# Sensores de temperatura, separados por tipo (se arman una vez). Se leen EN CADA vuelta, sin procesos nuevos.
+# Antes la temperatura principal venía de "dumpsys thermalservice" solo cada 18 s (72 s con el panel cerrado):
+# por eso no coincidía con lo que pasaba en el momento.
+ZCPU=""; ZGPU=""; ZSKIN=""
 for z in /sys/class/thermal/thermal_zone*; do
-  t=$(cat "$z/type" 2>/dev/null)
+  rd "$z/type"; t=$(echo "$RV" | tr 'A-Z' 'a-z')
   case "$t" in
-    *cpu*|*gpu*|*CPU*|*GPU*|*cpuss*|*gpuss*) ZONES="$ZONES $z/temp";;
+    *cpu*|*cpuss*) ZCPU="$ZCPU $z/temp";;
+    *gpu*) ZGPU="$ZGPU $z/temp";;
+    *skin*|*quiet*|*sys-therm*|*xo-therm*|*case*) ZSKIN="$ZSKIN $z/temp";;
   esac
 done
 
@@ -285,83 +300,83 @@ diag() {
   mv "$D/diag.tmp" "$D/diag.txt"; own "$D/diag.txt"
 }
 
-# Ruta de FPS reales de la pantalla superior (Display 0) en Snapdragon / DRM MSM
+# Grados (en °C con un decimal) del sensor más caliente de una lista: así lo mide el propio sistema de la Thor
+# para decidir cuándo frenar el chip.
+zmax() {
+  mx=0
+  for f in $1; do
+    rd "$f"; num "$RV" || continue
+    [ "$RV" -gt 0 ] && [ "$RV" -lt 150000 ] || continue
+    [ "$RV" -gt "$mx" ] && mx=$RV
+  done
+  [ "$mx" -gt 0 ] || return
+  [ "$mx" -lt 1000 ] && mx=$((mx * 1000))
+  echo "$((mx / 1000)).$(( (mx % 1000) / 100 ))"
+}
+
+# Umbrales de la consola (a cuántos grados empieza a frenar el chip): se leen UNA sola vez al iniciar.
+THR=""
+thresholds() {
+  THR=$(dumpsys thermalservice 2>/dev/null | awk '
+    /static thresholds from HAL/ { on = 1; next }
+    on && /^[^ \t]/ { on = 0 }
+    on && /TemperatureThreshold\{/ && match($0, /mHotThrottlingThresholds=\[[^]]*\]/) {
+      ty = ""; if (match($0, /mType=[0-9]+/)) ty = substr($0, RSTART + 6, RLENGTH - 6)
+      match($0, /mHotThrottlingThresholds=\[[^]]*\]/)
+      lst = substr($0, RSTART + 26, RLENGTH - 27); n = split(lst, a, ",")
+      first = ""; last = ""
+      for (i = 1; i <= n; i++) { x = a[i]; gsub(/ /, "", x); if (x != "NaN" && x + 0 > 0) { if (first == "") first = x; last = x } }
+      if (first != "" && (!(ty in f) || first + 0 < f[ty])) f[ty] = first + 0
+      if (last != "" && (!(ty in l) || last + 0 > l[ty])) l[ty] = last + 0
+    }
+    END { printf "thr_cpu=%s thr_cpu_max=%s thr_skin=%s", f[0], l[0], f[3] }')
+}
+thresholds
+
+# ---- FPS del JUEGO que está arriba ----
+# Se miden los cuadros que entrega la app en primer plano (la que avisa IDS con la orden "fg"), igual que las
+# superposiciones de FPS conocidas. Antes se tomaba "la última capa de la lista", que a veces era el lanzador
+# o el propio panel, y se medía solo cada ~4,5 s.
+FG=""; FGL=""; FGLP=""; FPSV=""; TN=0; SKV=""
 FPS_NODE=""
-for p in /sys/class/drm/sde-crtc-0/measured_fps /sys/devices/platform/soc/*/drm/card0/sde-crtc-0/measured_fps /sys/devices/virtual/graphics/fb0/measured_fps; do
+for p in /sys/class/drm/sde-crtc-0/measured_fps /sys/devices/platform/soc/*/drm/card0/sde-crtc-0/measured_fps; do
   [ -r "$p" ] && { FPS_NODE="$p"; break; }
 done
 
-read_fps() {
-  if [ -n "$FPS_NODE" ] && [ -r "$FPS_NODE" ]; then
-    raw=$(cat "$FPS_NODE" 2>/dev/null)
-    v=$(echo "$raw" | awk '
-      /fps:/ { for (i=1;i<=NF;i++) if ($i=="fps:") { print $(i+1); exit } }
-      /^[0-9]+(\.[0-9]+)?$/ { print $1; exit }
-    ')
-    case "$v" in ''|*[!0-9.]*) ;; *) echo "$v"; return;; esac
-  fi
-  # Respaldo: SurfaceFlinger latency de la capa activa superior
-  layer=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -E "SurfaceView|BLAST" | grep -v "IDS panel" | tail -n 1)
-  [ -n "$layer" ] || return
-  dumpsys SurfaceFlinger --latency "$layer" 2>/dev/null | awk '
+fg_layer() {
+  L=$(dumpsys SurfaceFlinger --list 2>/dev/null | grep -F "$FG" | grep -v "Background")
+  FGL=$(echo "$L" | grep "^SurfaceView\[" | tail -n 1)
+  [ -n "$FGL" ] || FGL=$(echo "$L" | grep -v "^SurfaceView" | grep -F "$FG/" | tail -n 1)
+  FGLP="$FG"
+}
+
+layer_fps() {
+  dumpsys SurfaceFlinger --latency "$1" 2>/dev/null | awk '
     NR == 1 { next }
     NF >= 2 && $2 > 0 && $2 < 9000000000000000000 { ts[++n] = $2 }
     END {
       if (n < 2) exit
       last = ts[n]; cnt = 0; first = last
-      for (i = n; i >= 1; i--) {
-        if (last - ts[i] <= 1000000000) { cnt++; first = ts[i] } else break
-      }
+      for (i = n; i >= 1; i--) { if (last - ts[i] <= 1000000000) { cnt++; first = ts[i] } else break }
       dt = (last - first) / 1000000000.0
-      if (cnt >= 2 && dt > 0.08) printf "%.1f\n", (cnt - 1) / dt
+      if (cnt >= 2 && dt > 0.08) printf "%.0f\n", (cnt - 1) / dt
     }'
 }
 
-soc_temp() {
-  sum=0; n=0
-  for f in $ZONES; do
-    v=$(cat "$f" 2>/dev/null)
-    num "$v" || continue
-    [ "$v" -gt 0 ] && [ "$v" -lt 150000 ] || continue
-    sum=$((sum + v)); n=$((n + 1))
-  done
-  [ "$n" -gt 0 ] && echo $((sum / n)) || echo 0
-}
-
-# Temperaturas reales según el propio sistema de la Thor (servicio térmico de Android / HAL de Qualcomm):
-# lo mismo que usa la consola para decidir cuándo bajar la velocidad. Tipos: 0 CPU, 1 GPU, 2 batería, 3 carcasa.
-# Además se leen UNA vez los umbrales de la consola: a cuántos grados empieza a frenar el chip (y la carcasa).
-TH=""; THN=0; THR=""
-thermal() {
-  out=$(dumpsys thermalservice 2>/dev/null)
-  [ -n "$out" ] || return
-  TH=$(echo "$out" | awk '
-    /Current temperatures from HAL/ { on = 1; next }
-    on && /^[^ \t]/ { on = 0 }
-    on && /Temperature\{/ {
-      v = ""; ty = ""
-      if (match($0, /mValue=[-0-9.]+/)) v = substr($0, RSTART + 7, RLENGTH - 7)
-      if (match($0, /mType=[0-9]+/)) ty = substr($0, RSTART + 6, RLENGTH - 6)
-      if (v == "" || ty == "" || v + 0 <= 0 || v + 0 > 150) next
-      if (!(ty in mx) || v + 0 > mx[ty]) mx[ty] = v + 0
-    }
-    END { printf "th_cpu=%s th_gpu=%s th_bat=%s th_skin=%s", mx[0], mx[1], mx[2], mx[3] }')
-  if [ -z "$THR" ]; then
-    THR=$(echo "$out" | awk '
-      /static thresholds from HAL/ { on = 1; next }
-      on && /^[^ \t]/ { on = 0 }
-      on && /TemperatureThreshold\{/ && match($0, /mHotThrottlingThresholds=\[[^]]*\]/) {
-        ty = ""; if (match($0, /mType=[0-9]+/)) ty = substr($0, RSTART + 6, RLENGTH - 6)
-        match($0, /mHotThrottlingThresholds=\[[^]]*\]/)
-        lst = substr($0, RSTART + 26, RLENGTH - 27); n = split(lst, a, ",")
-        first = ""; last = ""
-        for (i = 1; i <= n; i++) { x = a[i]; gsub(/ /, "", x); if (x != "NaN" && x + 0 > 0) { if (first == "") first = x; last = x } }
-        if (first != "" && (!(ty in f) || first + 0 < f[ty])) f[ty] = first + 0
-        if (last != "" && (!(ty in l) || last + 0 > l[ty])) l[ty] = last + 0
-      }
-      END { printf "thr_cpu=%s thr_cpu_max=%s thr_skin=%s", f[0], l[0], f[3] }')
-    [ -n "$THR" ] || THR="none"
+read_fps() {
+  v=""
+  if [ -n "$FG" ]; then
+    { [ -z "$FGL" ] || [ "$FGLP" != "$FG" ]; } && fg_layer
+    if [ -n "$FGL" ]; then
+      v=$(layer_fps "$FGL")
+      [ -n "$v" ] || FGL=""   # la capa cambió (otra escena, otra ventana): se busca de nuevo la próxima vez
+    fi
   fi
+  if [ -z "$v" ] && [ -n "$FPS_NODE" ]; then
+    rd "$FPS_NODE"
+    v=$(echo "$RV" | awk '{ for (i=1;i<=NF;i++) if ($i=="fps:") { printf "%.0f", $(i+1); exit } } /^[0-9.]+$/ { printf "%.0f", $1 }')
+  fi
+  echo "$v"
 }
 
 # Caché estático de hardware (se lee una sola vez al iniciar para ahorrar CPU)
@@ -380,30 +395,42 @@ telemetry() {
   [ -f "$D/panel.on" ] && full=1
   {
     echo "v=$VERSION"
-    echo "t=$(date +%s)"
-    echo "soc=$(soc_temp)"
-    [ $((THN % 12)) -eq 0 ] && thermal; THN=$((THN + 1))
-    for kv in $TH $THR; do case "$kv" in *=?*) echo "$kv";; esac; done
+    echo "t=$(now_s)"
+    c=$(zmax "$ZCPU"); [ -n "$c" ] && echo "th_cpu=$c"
+    g=$(zmax "$ZGPU"); [ -n "$g" ] && echo "th_gpu=$g"
+    if [ -n "$ZSKIN" ]; then
+      k=$(zmax "$ZSKIN")
+    else
+      # Sin sensor de carcasa propio: se pregunta al sistema térmico, pero solo cada ~30 s (cambia lento)
+      [ $((TN % 25)) -eq 0 ] && SKV=$(dumpsys thermalservice 2>/dev/null | awk '
+        /Current temperatures from HAL/ { on = 1; next }
+        on && /^[^ \t]/ { on = 0 }
+        on && /mType=3/ && match($0, /mValue=[-0-9.]+/) { v = substr($0, RSTART + 7, RLENGTH - 7); if (v + 0 > m) m = v + 0 }
+        END { if (m > 0) printf "%.1f", m }')
+      TN=$((TN + 1)); k=$SKV
+    fi
+    [ -n "$k" ] && echo "th_skin=$k"
+    for kv in $THR; do case "$kv" in *=?*) echo "$kv";; esac; done
     echo "hw0=$HW0"; echo "hw3=$HW3"; echo "hw7=$HW7"
     echo "bl=$BL_LIST"; echo "leds=$LED_LIST"
     if [ "$full" = 1 ]; then
-      # FPS cada ~3 s: dumpsys SurfaceFlinger le pide datos al proceso que dibuja el juego (puede dar tirones)
-      [ $((THN % 3)) -eq 1 ] && FPSV=$(read_fps); echo "fps=$FPSV"
+      FPSV=$(read_fps)
+      [ -n "$FPSV" ] && echo "fps=$FPSV"
       for p in 0 3 7; do
         c=/sys/devices/system/cpu/cpufreq/policy$p
-        echo "cur$p=$(cat $c/scaling_cur_freq 2>/dev/null)"
-        echo "max$p=$(cat $c/scaling_max_freq 2>/dev/null)"
+        rd $c/scaling_cur_freq; echo "cur$p=$RV"
+        rd $c/scaling_max_freq; echo "max$p=$RV"
       done
-      echo "usbv=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null)"
-      echo "usbi=$(cat /sys/class/power_supply/usb/input_current_now 2>/dev/null || cat /sys/class/power_supply/usb/current_now 2>/dev/null)"
-      echo "gpu=$(cat /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null)"
-      echo "gpumax=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)"
-      echo "gpuload=$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null | tr -d ' %')"
-      [ -n "$FAN_NODE" ] && echo "fan=$(cat "$FAN_NODE" 2>/dev/null)"
+      rd /sys/class/power_supply/usb/voltage_now; echo "usbv=$RV"
+      rd /sys/class/power_supply/usb/input_current_now; [ -n "$RV" ] || rd /sys/class/power_supply/usb/current_now; echo "usbi=$RV"
+      rd /sys/class/kgsl/kgsl-3d0/gpuclk; echo "gpu=$RV"
+      rd /sys/class/kgsl/kgsl-3d0/max_gpuclk; echo "gpumax=$RV"
+      rd /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage; RV=${RV%%%*}; echo "gpuload=${RV// /}"
+      [ -n "$FAN_NODE" ] && { rd "$FAN_NODE"; echo "fan=$RV"; }
       for b in /sys/class/backlight/*; do
         [ -d "$b" ] || continue
-        m=$(cat "$b/max_brightness" 2>/dev/null); v=$(cat "$b/brightness" 2>/dev/null)
-        num "$m" && num "$v" && [ "$m" -gt 0 ] && echo "blp_$(basename $b)=$(( v * 100 / m ))"
+        rd "$b/max_brightness"; m=$RV; rd "$b/brightness"; v=$RV
+        num "$m" && num "$v" && [ "$m" -gt 0 ] && echo "blp_${b##*/}=$(( v * 100 / m ))"
       done
       CT=/data/data/com.aure.clustertune/files/datastore
       for f in android_tuner_settings android_tuner; do
@@ -501,6 +528,7 @@ run() {
         okcomp "$comp" && pm enable "$comp" >/dev/null 2>&1 && echo "$comp" >> "$D/restore.tmp"
       done
       mv "$D/restore.tmp" "$D/restore.txt"; own "$D/restore.txt";;
+    fg) case "$a" in ''|*[!a-zA-Z0-9._]*) return;; esac; FG="$a"; FGL="";;
     aynkey) case "$a" in ''|*[!A-Za-z0-9_]*) return;; esac; echo "$a" > "$D/aynkey";;
     panel) case "$a" in on) touch "$D/panel.on"; telemetry;; off) rm -f "$D/panel.on";; esac;;
     hide) case "$a" in on) touch "$D/hide.on";; off) rm -f "$D/hide.on";; esac;;
@@ -574,18 +602,21 @@ run() {
       case "$b$c" in *[!0-9A-Fa-f]*) return;; esac
       num "$a" && num "$d" || return
       fx_stop; lights_set "$a" "$b" "$c" "$d";;
-    fxb)
-      case "$a" in *[!0-9A-Fa-f]*|'') return;; esac
-      num "$b" || return
-      fx_stop; lights_set 1 "$a" "$a" "$b"; HW=""; HWRE=0
-      ( while true; do for k in 100 94 86 76 65 54 44 36 30 27 30 36 44 54 65 76 86 94; do
-          c=$(hexc "$a" $((b * k / 100))); hw_raw "$c" "$c"; sleep 0.09; done; done ) &
-      FXP=$!;;
-    fxr)
+    fx)
+      # Efecto animado (respirar / arcoíris) dibujado AQUÍ, en un solo proceso: "fx msPorCuadro izq,der izq,der ..."
+      # (cada color "R:G:B" ya con brillo). Antes la app mandaba ~14 órdenes por segundo al servicio de la Thor,
+      # que atiende de a una: tus cambios de Hz o ventilador quedaban en la fila detrás de las luces.
       num "$a" || return
-      fx_stop; lights_set 1 FF0000 FF0000 "$a"; HW=""; HWRE=0
-      ( while true; do for col in FF0000 FF4000 FF8000 FFC000 FFFF00 80FF00 00FF00 00FF80 00FFFF 0080FF 0000FF 8000FF FF00FF FF0080; do
-          c=$(hexc $col "$a"); hw_raw "$c" "$c"; sleep 0.18; done; done ) &
+      FR="$b $c $d $e"
+      case "$FR" in *[!0-9:,\ ]*) return;; esac
+      fx_stop; HW=""; HWRE=0
+      [ "$a" -lt 60 ] && a=60
+      ms=$((a % 1000)); sl="$((a / 1000)).$((ms / 100))$(((ms / 10) % 10))"
+      ( while :; do for f in $FR; do
+          l=${f%%,*}; r=${f##*,}
+          echo "1-$l:255" > $SNL; echo "2-$l:255" > $SNL; echo "1-$r:255" > $SNR; echo "2-$r:255" > $SNR
+          sleep $sl
+        done; done ) 2>/dev/null &
       FXP=$!;;
     dbright)
       num "$a" && num "$b" || return
@@ -629,16 +660,15 @@ run() {
   esac
 }
 
-# Oculta/cierra inmediatamente el panel visual de AYN sin matar servicios base (luces, ventilador, botones).
+# Cierra el panel visual de AYN (SOLO el de fábrica, el de la lista) en la pantalla de abajo, sin matar
+# servicios base (luces, ventilador, botones). Antes cerraba CUALQUIER ventana de AYN que viera ahí, incluida
+# la que apaga la pantalla de abajo al mantener el botón: por eso dejó de apagarse.
 hide_stock() {
-  # 1) Cierra paneles de sistema/diálogos si el panel de AYN escucha CLOSE_SYSTEM_DIALOGS
-  am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
-
-  # 2) Revisa ventanas visibles en pantalla secundaria (incluye overlays y actividades)
+  SL=" $(stock_list | sort -u | tr '\n' ' ') "
   dumpsys window windows 2>/dev/null | awk '
     function flush() {
-      if (vis == 1 && disp != "" && disp != "0" && pkg != "") print disp, pkg, ty
-      disp = ""; pkg = ""; ty = ""; vis = 0
+      if (vis == 1 && disp != "" && disp != "0" && pkg != "") print disp, pkg
+      disp = ""; pkg = ""; vis = 0
     }
     /Window #[0-9]+ Window\{/ { flush() }
     /mViewVisibility=0x0/ { vis = 1 }
@@ -647,76 +677,63 @@ hide_stock() {
       for (i = 1; i <= NF; i++) {
         if ($i ~ /^mDisplayId=/) { split($i, a, "="); disp = a[2] }
         if ($i ~ /^package=/) { split($i, b, "="); pkg = b[2] }
-        if ($i ~ /^ty=/) { split($i, c, "="); ty = c[2] }
       }
     }
-    END { flush() }' | sort -u | while read -r d p ty; do
+    END { flush() }' | sort -u | while read -r d p; do
       [ "$p" = "$PKG" ] && continue
-      low=$(echo "$p" | tr 'A-Z' 'a-z')
-      # Nunca tocar lanzador, teclado ni SystemUI
-      case "$low" in *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*) continue;; esac
-      matched=0
-      for k in $(stock_list | sort -u); do
-        [ "$p" = "$k" ] && matched=1 && break
-      done
-      if [ "$matched" = 0 ]; then
-        case "$low" in *odin*|*ayn*|*thor*|*dual*|*tcc*|*controlcenter*|*gameassistant*) matched=1;; esac
-      fi
-      [ "$matched" = 1 ] || continue
-      # Cierra la ventana del panel de AYN en esa pantalla (sin matar com.odin.settings ni cortar luces)
+      case "$SL" in *" $p "*) ;; *) continue;; esac
       input -d "$d" keyevent 4 >/dev/null 2>&1
-      if okpkg "$p" && [ -f "$D/block.on" ]; then
-        pm disable-user --user 0 "$p" >/dev/null 2>&1
-        cmd appops set "$p" SYSTEM_ALERT_WINDOW deny >/dev/null 2>&1
-        kill_stock_pkg "$p"
-      fi
     done
-
-  # 3) Respaldo por foco actual en displays (también cierra overlays de AYN en pantalla != 0)
-  d=""
-  dumpsys window displays 2>/dev/null | while read -r l; do
-    case "$l" in *"Display: mDisplayId="*) d=${l#*mDisplayId=}; d=${d%% *};; esac
-    case "$l" in
-      *mCurrentFocus=*)
-        [ -n "$d" ] && [ "$d" != "0" ] || continue
-        low=$(echo "$l" | tr 'A-Z' 'a-z')
-        case "$low" in *launcher*|*home*|*systemui*|*inputmethod*|*keyboard*|*ime*|*"$PKG"*) continue;; esac
-        case "$low" in *odin*|*ayn*|*thor*|*dual*|*tcc*|*controlcenter*)
-          input -d "$d" keyevent 4 >/dev/null 2>&1;;
-        esac;;
-    esac
-  done
 }
 
-# Vigilante de botones: anota la última tecla presionada (sirve para el botón AYN)
-( getevent -ql 2>/dev/null | while read -r dev typ code val; do
+# Vigilante de botones.
+# Botón AYN: distingue TOQUE (abre/cierra IDS) de MANTENER (apagar la pantalla de abajo, como trae la consola).
+#   key.evt = "código marca tipo"   tipo: tap | hold | down (cualquier otra tecla, sirve para aprender el botón)
+stamp() { case "$EPOCHREALTIME" in [0-9]*) echo "${EPOCHREALTIME%.*}${EPOCHREALTIME#*.}";; *) echo "$(date +%s)$RANDOM";; esac; }
+kevt() { echo "$1 $(stamp) $2" > "$D/key.tmp"; mv "$D/key.tmp" "$D/key.evt"; own "$D/key.evt"; }
+( HP=""
+  getevent -ql 2>/dev/null | while read -r dev typ code val; do
     [ "$typ" = "EV_KEY" ] || continue
-    [ "$val" = "DOWN" ] || continue
-    echo "$code $(date +%s)$RANDOM" > "$D/key.tmp"
-    mv "$D/key.tmp" "$D/key.evt"
-    own "$D/key.evt"
-    # Suprimir el panel original de AYN al instante sin tocar luces ni ventilador
-    if [ -f "$D/hide.on" ] && [ "$code" = "$(cat "$D/aynkey" 2>/dev/null)" ]; then
-      ( sleep 0.06; hide_stock; sleep 0.18; hide_stock; sleep 0.45; hide_stock ) &
+    AK=""; read -r AK 2>/dev/null < "$D/aynkey"
+    if [ -n "$AK" ] && [ "$code" = "$AK" ]; then
+      case "$val" in
+        DOWN)
+          [ -n "$HP" ] && kill "$HP" 2>/dev/null
+          TK=$(stamp)
+          ( sleep 0.55; echo "$TK" > "$D/hold.tok"; kevt "$code" hold ) &
+          HP=$!;;
+        UP)
+          [ -n "$HP" ] || continue
+          HT=""; read -r HT 2>/dev/null < "$D/hold.tok"
+          if [ "$HT" != "$TK" ]; then
+            # Lo soltaste antes de medio segundo: es un toque
+            kill "$HP" 2>/dev/null
+            kevt "$code" tap
+            [ -f "$D/hide.on" ] && ( sleep 0.12; hide_stock; sleep 0.35; hide_stock ) &
+          fi
+          HP="";;
+      esac
+    else
+      [ "$val" = "DOWN" ] && kevt "$code" down
     fi
   done ) &
 KW=$!
 
-# Latido: avisa a la app que el ayudante está vivo aunque esté ocupado aplicando algo
+# Latido: avisa a la app que el ayudante está vivo. Se apaga solo si el ayudante principal ya no existe
+# (antes seguía latiendo para siempre aunque el ayudante hubiera muerto, y la app creía que estaba bien).
 : > "$D/hb"; own "$D/hb"
-( while true; do : > "$D/hb"; sleep 1; done ) &
+( while kill -0 $$ 2>/dev/null; do : > "$D/hb"; sleep 2; done ) &
 HB=$!
 
 miss=0
 n=0
-FPSV=""
 while true; do
   if [ $((n % 20)) -eq 0 ]; then   # ~3 s
     if pidof $PKG >/dev/null 2>&1; then miss=0; else miss=$((miss+1)); fi
     [ $miss -ge 7 ] && cleanup
     keep_frozen
   fi
-  [ $((n % 400)) -eq 5 ] && keep_blocked   # ~1 min (antes ~9 s)
+  [ $((n % 4000)) -eq 5 ] && keep_blocked   # ~10 min, y solo si elegiste "bloquear"
   for f in "$D"/cmd_*; do
     [ -f "$f" ] || continue
     while read -r c1 c2 c3 c4 c5 c6; do run "$c1" "$c2" "$c3" "$c4" "$c5" "$c6"; done < "$f"
@@ -724,9 +741,9 @@ while true; do
   done
   if [ "$HWRE" -gt 0 ]; then HWRE=$((HWRE - 1)); [ "$HWRE" -eq 0 ] && [ -n "$HW" ] && hw_apply $HW; fi
   if [ -f "$D/panel.on" ]; then
-    [ $((n % 10)) -eq 0 ] && telemetry   # ~1,5 s
+    [ $((n % 7)) -eq 0 ] && telemetry   # ~1 s con el panel abierto
   else
-    [ $((n % 40)) -eq 0 ] && telemetry   # ~6 s
+    [ $((n % 27)) -eq 0 ] && telemetry  # ~4 s con el panel cerrado (sin FPS ni frecuencias)
   fi
   n=$((n+1))
   sleep 0.15

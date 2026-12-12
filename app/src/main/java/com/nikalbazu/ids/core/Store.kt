@@ -37,7 +37,7 @@ data class Settings(
     /** Brillo: mover las dos pantallas juntas con la barra general. */
     val brightLinked: Boolean = true,
     /** Modo sobre el panel original de AYN: "off" (normal), "hide" (ocultar), "block" (apagar/bloquear sin cortar funciones). */
-    val stockMode: String = "block",
+    val stockMode: String = "hide",
     /** Abrir IDS automáticamente en la pantalla de abajo al encender la consola. */
     val openOnBoot: Boolean = true,
     /** Componentes específicos del panel de AYN (pkg/Clase) para desactivar sin tocar servicios del paquete. */
@@ -190,6 +190,8 @@ object Store {
     val tele = MutableStateFlow(Tele())
     val history = MutableStateFlow<List<LogEntry>>(emptyList())
     val panelVisible = MutableStateFlow(false)
+    /** Pantalla de abajo "apagada" con el botón AYN mantenido (negro puro, sin toques). */
+    val bottomOff = MutableStateFlow(false)
     val learningKey = MutableStateFlow(false)
     val foreground = MutableStateFlow<String?>(null)
     val timerEndsAt = MutableStateFlow(0L)
@@ -234,6 +236,12 @@ object Store {
                 )
                 if (st.layout == oldDefault) st = st.copy(layout = Grid.DEFAULT)
             }
+            if (!o.has("migr4") && st.stockMode == "block") {
+                // v29: "bloquear" desactivaba y mataba el panel de AYN cada minuto; el sistema lo revivía y quedaba
+                // en un ciclo de reinicios. Pasa a "ocultar", que cierra el panel de AYN sin pelear con el sistema.
+                st = st.copy(stockMode = "hide")
+                needsThaw = true
+            }
             settings.value = st
         }
         val hist = prefs().getString("history", null)
@@ -277,7 +285,7 @@ object Store {
         put("techNumbers", s.techNumbers); put("layout", JSONArray().also { a -> s.layout.forEach { t -> a.put(JSONObject().put("id", t.id).put("x", t.x).put("y", t.y).put("w", t.w).put("h", t.h)) } }); put("widgets", JSONArray(s.widgets.toList()))
         put("mode", s.mode); put("hz", s.hz); put("perf", s.perf); put("fan2", s.fan); put("brightLinked", s.brightLinked)
         put("stockMode", s.stockMode); put("openOnBoot", s.openOnBoot); put("stockComponents", JSONArray(s.stockComponents))
-        put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("migr2", true); put("migr3", true); put("ct", s.ct)
+        put("hideStock", s.hideStock); put("autoUpdate", s.autoUpdate); put("migr1", true); put("migr2", true); put("migr3", true); put("migr4", true); put("ct", s.ct)
         put("caps", JSONObject(s.caps as Map<*, *>)); put("ctOwner2", s.ctOwner); put("autoTune", s.autoTune)
         put("automation", JSONArray(s.automation.toList())); put("toggles", JSONArray(s.toggles.toList()))
         put("ledL", s.ledL); put("ledR", s.ledR); put("ledSame", s.ledSame); put("effect", s.effect)

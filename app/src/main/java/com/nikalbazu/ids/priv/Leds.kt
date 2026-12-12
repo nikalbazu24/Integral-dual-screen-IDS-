@@ -1,19 +1,26 @@
 package com.nikalbazu.ids.priv
 
 import android.graphics.Color
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.cos
 
 /**
  * Motor de las luces de los sticks.
  *
- * Escribe DIRECTO en el chip de luces de la Thor (SN3112, uno por stick, dos zonas cada uno) por el servicio
- * interno PServerBinder, sin pasar por la fila del ayudante (que también hace telemetría y otras tareas lentas
- * y atrasaba los colores). Solo importa el ÚLTIMO color pedido: si mueves la rueda rápido no se acumula nada.
+ * Escribe DIRECTO en el chip de luces de la Thor (SN3112, uno por stick, dos zonas cada uno).
  *
- * - Fijo: se escribe al instante y se reafirma cada 0,5 s durante 4 s (por si AYN pone su color encima justo
- *   después) y luego cada 3 s.
- * - Respirar / arcoíris: se dibujan aquí mismo, ~14 cuadros por segundo.
+ * Por qué cambió (v29): antes un hilo mandaba una orden al servicio interno de la Thor (PServerBinder) cada 3 s
+ * para siempre, y ~14 por segundo con respirar/arcoíris. Ese servicio atiende las órdenes DE A UNA, así que
+ * cambiar Hz, ventilador o brillo quedaba en la fila detrás de las luces (de ahí la lentitud al activar cosas),
+ * y además abría un proceso nuevo por cada orden.
+ *
+ * Ahora:
+ * - Fijo: se escribe una vez y se reafirma solo 3 veces en los 4 s siguientes (por si AYN pone su color encima).
+ *   Si después AYN lo cambia, IDS se entera por el ajuste del sistema y lo vuelve a poner (Device.onAynChanged).
+ * - Respirar / arcoíris: se calculan los cuadros aquí y el ayudante los dibuja solo, en un único proceso.
  * - Los ajustes de AYN (color, brillo, encendido) se guardan una sola vez cuando dejas de cambiar (0,7 s),
  *   para que la barra y el panel de AYN muestren lo mismo.
  *
@@ -30,23 +37,27 @@ object Leds {
     val available: Boolean get() = PServer.available
 
     @Volatile private var target: Target? = null
-    @Volatile private var changedAt = 0L
-    @Volatile private var settingsDirty = false
-    private val lock = Object()
-    private var thread: Thread? = null
+    private val exec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ids-leds").apply { isDaemon = true } }
+    private val pending = mutableListOf<ScheduledFuture<*>>()
+    private var settingsJob: ScheduledFuture<*>? = null
 
     /** Lo último que IDS guardó en los ajustes de AYN, para distinguir sus cambios de los del usuario. */
     @Volatile var wroteColor: String? = null; private set
     @Volatile var wroteEnabled: String? = null; private set
     @Volatile var wroteAt = 0L; private set
 
-    fun set(t: Target) {
+    /** Pide un estado de luces. Si es el mismo que ya está, no hace nada (antes cada pedido repetía 8 escrituras). */
+    fun set(t: Target, force: Boolean = false) {
+        if (!force && t == target) return
         target = t
-        changedAt = System.currentTimeMillis()
-        settingsDirty = true
-        start()
-        synchronized(lock) { lock.notifyAll() }
+        exec.execute { apply(t) }
     }
+
+    /** Vuelve a escribir el último estado (al despertar la consola o si AYN lo pisó). */
+    fun reapply() { target?.let { t -> exec.execute { apply(t) } } }
+
+    /** Detiene la animación (por ejemplo con la pantalla apagada). */
+    fun pause() { exec.execute { Helper.send("fxoff") } }
 
     /** ¿Estos valores de AYN son los que escribió IDS? */
     fun isOurs(color: String?, enabled: String?): Boolean {
@@ -55,35 +66,41 @@ object Leds {
         return enabled?.trim() == "1,1" && color?.trim().equals(wroteColor, ignoreCase = true)
     }
 
-    @Synchronized private fun start() {
-        if (thread != null) return
-        thread = Thread({ loop() }, "ids-leds").apply { isDaemon = true; start() }
+    private fun apply(t: Target) {
+        pending.forEach { it.cancel(false) }; pending.clear()
+        if (t.on && t.fx != FIJO) {
+            // La animación la dibuja el ayudante; aquí solo se mandan los cuadros una vez.
+            Helper.send(animation(t))
+        } else {
+            Helper.send("fxoff")
+            val (cl, cr) = if (t.on) scale(t.left, t.bright) to scale(t.right, t.bright) else 0 to 0
+            val cmd = command(cl, cr)
+            PServer.oneway(cmd)
+            // Tres refuerzos y listo (antes: cada 0,5 s durante 4 s y luego cada 3 s para siempre)
+            for (ms in longArrayOf(600, 1800, 4000)) {
+                pending += exec.schedule(Runnable { if (target == t) PServer.oneway(cmd) }, ms, TimeUnit.MILLISECONDS)
+            }
+        }
+        settingsJob?.cancel(false)
+        settingsJob = exec.schedule(Runnable { if (target == t) writeSettings(t) }, 700, TimeUnit.MILLISECONDS)
     }
 
-    private fun loop() {
-        var lastCmd = ""
-        var lastWrite = 0L
-        while (true) {
-            val t = target
-            val now = System.currentTimeMillis()
-            val since = now - changedAt
-            if (t != null) {
-                val (cl, cr) = frame(t, now)
-                val cmd = command(cl, cr)
-                val every = if (since < 4000) 500 else 3000
-                if (cmd != lastCmd || now - lastWrite >= every) {
-                    if (PServer.oneway(cmd)) { lastCmd = cmd; lastWrite = now }
-                }
-                if (settingsDirty && since >= 700) { settingsDirty = false; writeSettings(t) }
+    /** "fx msPorCuadro izq,der izq,der ..." con los colores ya escalados por el brillo. */
+    fun animation(t: Target): String {
+        val frames = when (t.fx) {
+            RESPIRAR -> (0 until 18).map { i ->
+                val k = 0.27 + 0.73 * (0.5 + 0.5 * cos(2 * PI * i / 18.0))
+                val p = (t.bright * k).toInt().coerceIn(0, 100)
+                scale(t.left, p) to scale(t.right, p)
             }
-            val wait = when {
-                t == null -> 2000L
-                t.on && t.fx != FIJO -> 70L
-                settingsDirty || since < 4000 -> 100L
-                else -> 1000L
+            else -> (0 until 24).map { i ->
+                val c = Color.HSVToColor(floatArrayOf(i * 15f, 1f, 1f)) and 0xFFFFFF
+                val s = scale(c, t.bright)
+                s to s
             }
-            synchronized(lock) { runCatching { lock.wait(wait) } }
         }
+        val ms = if (t.fx == RESPIRAR) 145 else 250
+        return "fx $ms " + frames.joinToString(" ") { (l, r) -> "${rgb(l)},${rgb(r)}" }
     }
 
     private fun scale(c: Int, pct: Int): Int {
@@ -91,24 +108,6 @@ object Leds {
         val g = ((c shr 8) and 0xFF) * pct / 100
         val b = (c and 0xFF) * pct / 100
         return (r shl 16) or (g shl 8) or b
-    }
-
-    /** Color de cada stick en este instante (ya con brillo). */
-    private fun frame(t: Target, now: Long): Pair<Int, Int> {
-        if (!t.on) return 0 to 0
-        return when (t.fx) {
-            RESPIRAR -> {
-                val k = 0.27 + 0.73 * (0.5 + 0.5 * cos(2 * PI * (now % 2600) / 2600.0))
-                val p = (t.bright * k).toInt().coerceIn(0, 100)
-                scale(t.left, p) to scale(t.right, p)
-            }
-            ARCOIRIS -> {
-                val c = Color.HSVToColor(floatArrayOf((now % 6000) / 6000f * 360f, 1f, 1f)) and 0xFFFFFF
-                val s = scale(c, t.bright)
-                s to s
-            }
-            else -> scale(t.left, t.bright) to scale(t.right, t.bright)
-        }
     }
 
     private fun rgb(c: Int) = "${(c shr 16) and 0xFF}:${(c shr 8) and 0xFF}:${c and 0xFF}"
@@ -135,7 +134,11 @@ object Leds {
         }
         wroteAt = System.currentTimeMillis()
         PServer.oneway(cmd)
-        // AYN reacciona a estos ajustes y puede escribir su versión en el chip: se reafirma el nuestro 4 s más.
-        changedAt = System.currentTimeMillis()
+        // AYN reacciona a estos ajustes y puede escribir su versión en el chip: un refuerzo más al rato.
+        if (t.on && t.fx == FIJO) {
+            val (cl, cr) = scale(t.left, t.bright) to scale(t.right, t.bright)
+            val c = command(cl, cr)
+            pending += exec.schedule(Runnable { if (target == t) PServer.oneway(c) }, 1200, TimeUnit.MILLISECONDS)
+        }
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,14 @@ fun PanelRoot() {
         else -> 920f
     }
 
+    val off by Store.bottomOff.collectAsState()
+    if (off) {
+        // Pantalla de abajo "apagada": negro puro y se tragan los toques. Se enciende manteniendo el botón AYN.
+        Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        })
+        return
+    }
     val visible by Store.panelVisible.collectAsState()
     val shown = remember { MutableTransitionState(false) }
     shown.targetState = visible

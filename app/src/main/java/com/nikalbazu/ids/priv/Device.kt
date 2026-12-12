@@ -515,17 +515,16 @@ object Device {
         if (System.currentTimeMillis() - Leds.wroteAt < 2500) return
         if (Leds.isOurs(a["joystick_led_light_picker_color"], a["joystick_light_enabled"])) return
         syncLedsFromSystem(force = true)
-        applyLeds()
+        applyLeds(force = true)
     }
 
     /** Luces de los sticks: se aplican con los mismos ajustes que usa AYN (también los ve la barra de notificaciones). */
-    fun applyLeds() {
+    fun applyLeds(force: Boolean = false) {
         val s = Store.settings.value
         val br = s.ledBright.coerceIn(1, 100)
         if (Leds.available) {
             val cl = (s.ledL and 0xFFFFFF).toInt(); val cr = ((if (s.ledSame) s.ledL else s.ledR) and 0xFFFFFF).toInt()
-            if (!ledsTookOver) { ledsTookOver = true; Helper.send("fxoff") } // por si quedó un efecto del ayudante viejo
-            Leds.set(when (s.effect) {
+            Leds.set(force = force || !ledsTookOver, t = when (s.effect) {
                 "Apagadas" -> Leds.Target(false, cl, cr, br)
                 "Respirar" -> Leds.Target(true, cl, cl, br, Leds.RESPIRAR)
                 "Arcoíris" -> Leds.Target(true, cl, cl, br, Leds.ARCOIRIS)
@@ -535,20 +534,23 @@ object Device {
                     Leds.Target(true, c, c, br)
                 }
                 "Según temperatura" -> {
-                    val k = (((Store.tele.value.socC ?: 40f).coerceIn(30f, 85f) - 30f) / 55f * 255).toInt()
+                    // En pasos de 2 °C: así no se reescribe el color por cada décima que cambia el sensor
+                    val tc = ((Store.tele.value.socC ?: 40f) / 2f).toInt() * 2f
+                    val k = ((tc.coerceIn(30f, 85f) - 30f) / 55f * 255).toInt()
                     val c = (k shl 16) or ((200 - k * 200 / 255) shl 8) or (255 - k)
                     Leds.Target(true, c, c, br)
                 }
                 else -> Leds.Target(true, cl, cr, br)
             })
+            ledsTookOver = true
             return
         }
         // Sin el servicio de la Thor (consolas con root): por el ayudante, como antes
         val l = hex6(s.ledL); val r = hex6(if (s.ledSame) s.ledL else s.ledR)
         when (s.effect) {
             "Apagadas" -> Helper.send("lights 0 000000 000000 0")
-            "Respirar" -> Helper.send("fxb $l $br")
-            "Arcoíris" -> Helper.send("fxr $br")
+            "Respirar" -> Helper.send(Leds.animation(Leds.Target(true, (s.ledL and 0xFFFFFF).toInt(), (s.ledL and 0xFFFFFF).toInt(), br, Leds.RESPIRAR)))
+            "Arcoíris" -> Helper.send(Leds.animation(Leds.Target(true, 0, 0, br, Leds.ARCOIRIS)))
             "Según batería" -> {
                 val p = Store.tele.value.batteryPct.coerceIn(0, 100)
                 val c = String.format("%02X%02X28", 255 - p * 255 / 100, p * 255 / 100)
