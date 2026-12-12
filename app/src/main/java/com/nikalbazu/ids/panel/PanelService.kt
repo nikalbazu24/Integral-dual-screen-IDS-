@@ -54,8 +54,16 @@ class PanelService : Service() {
                 }
             }
             // Con la pantalla apagada no tiene sentido animar las luces: se pausa y se retoma al despertar
-            if (i.action == Intent.ACTION_SCREEN_OFF) com.nikalbazu.ids.priv.Leds.pause()
-            if (i.action == Intent.ACTION_SCREEN_ON) Device.applyLeds(force = true)
+            if (i.action == Intent.ACTION_SCREEN_OFF) {
+                Store.screenOn.value = false
+                Helper.send("screen off") // el ayudante pasa a reposo: sin telemetría y revisando 1 vez por segundo
+                com.nikalbazu.ids.priv.Leds.pause()
+            }
+            if (i.action == Intent.ACTION_SCREEN_ON) {
+                Store.screenOn.value = true
+                Helper.send("screen on")
+                Device.applyLeds(force = true)
+            }
             if ("sleep" !in Store.settings.value.automation) return
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
@@ -184,12 +192,14 @@ class PanelService : Service() {
                         }
                     }
                 }
-                delay(60)
+                // Con la consola en reposo nadie aprieta el botón AYN tan seguido: se revisa mucho menos
+                delay(if (Store.screenOn.value) 60 else 600)
             }
         }
         // Datos en vivo: 1 s con panel abierto, 3 s con panel cerrado para ahorrar CPU y batería mientras juegas
         scope.launch {
             while (isActive) {
+                if (!Store.screenOn.value) { delay(1000); continue } // consola en reposo: no se mide nada
                 val open = Store.panelVisible.value
                 runCatching { withContext(Dispatchers.IO) { refreshTelemetry() } }
                     .onFailure { ErrorReporter.report("telemetría", it) }
@@ -207,6 +217,7 @@ class PanelService : Service() {
         // App en primer plano → perfil por juego
         scope.launch {
             while (isActive) {
+                if (!Store.screenOn.value) { delay(2000); continue }
                 val fg = withContext(Dispatchers.IO) { Apps.foreground(this@PanelService) }
                 if (fg != null && fg != lastFg && fg != packageName) {
                     lastFg = fg
@@ -420,6 +431,12 @@ class PanelService : Service() {
             .addAction(Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_tile), "Ajustes", open).build())
             .setOngoing(true)
             .build()
+    }
+
+    /** El sistema necesita memoria (un juego cargando o compilando): IDS suelta lo que puede volver a armar. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) Apps.clear()
     }
 
     override fun onDestroy() {

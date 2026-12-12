@@ -35,6 +35,9 @@ object Apps {
         return cache
     }
 
+    /** Suelta los íconos guardados (el sistema pide memoria, por ejemplo mientras un juego compila). */
+    fun clear() { cache = emptyList() }
+
     fun hasUsageAccess(ctx: Context): Boolean {
         val ops = ctx.getSystemService(AppOpsManager::class.java)
         val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)

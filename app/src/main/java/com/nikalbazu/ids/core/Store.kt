@@ -194,6 +194,8 @@ object Store {
     val bottomOff = MutableStateFlow(false)
     val learningKey = MutableStateFlow(false)
     val foreground = MutableStateFlow<String?>(null)
+    /** Pantalla de la consola encendida. Con la consola en reposo IDS baja el ritmo de todo para no gastar batería. */
+    val screenOn = MutableStateFlow(true)
     val timerEndsAt = MutableStateFlow(0L)
     val swRunning = MutableStateFlow(false)
     val swStartedAt = MutableStateFlow(0L)

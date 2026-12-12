@@ -8,7 +8,7 @@ D=/data/media/0/Android/data/com.nikalbazu.ids/files/h
 U="$1"
 PKG=com.nikalbazu.ids
 STOCK=com.odin.dualscreen.assistant
-VERSION=29
+VERSION=30
 
 [ -d "$D" ] || exit 1
 num() { case "$1" in ''|*[!0-9]*) return 1;; esac; return 0; }
@@ -27,6 +27,7 @@ fi
 pkill -9 -f "getevent -ql" 2>/dev/null
 for p in $(pgrep -f "ids_helper.sh" 2>/dev/null); do [ "$p" != "$$" ] && kill -9 "$p" 2>/dev/null; done
 echo $$ > "$D/helper.pid"
+rm -f "$D/screen.off"
 
 own() { chown "$U:$U" "$1" 2>/dev/null; chmod 666 "$1" 2>/dev/null; }
 # Lee la primera línea de un archivo SIN abrir un proceso nuevo (antes cada "cat" era un proceso: decenas por segundo)
@@ -528,6 +529,7 @@ run() {
         okcomp "$comp" && pm enable "$comp" >/dev/null 2>&1 && echo "$comp" >> "$D/restore.tmp"
       done
       mv "$D/restore.tmp" "$D/restore.txt"; own "$D/restore.txt";;
+    screen) if [ "$a" = off ]; then : > "$D/screen.off"; fx_stop; else rm -f "$D/screen.off"; fi;;
     fg) case "$a" in ''|*[!a-zA-Z0-9._]*) return;; esac; FG="$a"; FGL="";;
     aynkey) case "$a" in ''|*[!A-Za-z0-9_]*) return;; esac; echo "$a" > "$D/aynkey";;
     panel) case "$a" in on) touch "$D/panel.on"; telemetry;; off) rm -f "$D/panel.on";; esac;;
@@ -740,6 +742,10 @@ while true; do
     rm -f "$f"
   done
   if [ "$HWRE" -gt 0 ]; then HWRE=$((HWRE - 1)); [ "$HWRE" -eq 0 ] && [ -n "$HW" ] && hw_apply $HW; fi
+  if [ -f "$D/screen.off" ]; then
+    # Consola en reposo: sin telemetría, y el ayudante revisa órdenes 1 vez por segundo en vez de ~7
+    n=$((n+7)); sleep 1; continue
+  fi
   if [ -f "$D/panel.on" ]; then
     [ $((n % 7)) -eq 0 ] && telemetry   # ~1 s con el panel abierto
   else
